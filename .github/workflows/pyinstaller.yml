@@ -41,11 +41,10 @@ jobs:
             platform: linux
           - os: windows-latest
             platform: windows
-          # macos-latest currently targets arm64 runners, which can stay queued
-          # until the 15-minute job timeout under GitHub capacity constraints.
-          # The Intel image is a standard hosted runner and runs on Apple
-          # Silicon through Rosetta 2 as well as on Intel Macs.
-          - os: macos-15-intel
+          # macos-latest targets GitHub's arm64 macOS image, giving a native
+          # binary for Apple Silicon Macs. Intel jobs failed to acquire a
+          # hosted runner across two runs while arm64 runners were available.
+          - os: macos-latest
             platform: macos
     steps:
       - name: Check out repository
