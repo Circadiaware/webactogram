@@ -41,6 +41,7 @@ import configparser
 import glob
 import os
 import random
+import re
 import shlex
 import sys
 import sqlite3
@@ -116,6 +117,9 @@ class Actography:
         # End date: an explicit --end ISO date covers that whole calendar day, while omitting it preserves the historical default of yesterday's last instant.
         if args.end is not None:
             try:
+                # Require exactly YYYY-MM-DD (ASCII digits) so ISO datetimes and offsets are rejected rather than silently losing their time component.
+                if not isinstance(args.end, str) or re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', args.end) is None:
+                    raise ValueError
                 end_date = dt.fromisoformat(args.end).date()
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"--end must be an ISO date (YYYY-MM-DD); got {args.end!r}.") from exc

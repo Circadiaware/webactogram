@@ -85,17 +85,38 @@ def test_end_date_defaults_to_yesterday_end_of_day(monkeypatch):
     assert act.end.tzinfo is None
 
 
+def fail_if_called(act):
+    raise AssertionError("invalid --end must fail before data is loaded or plotted")
+
+
+@pytest.mark.parametrize(
+    "bad_end",
+    [
+        "2024/01/05",
+        "2024-01-05T12:00",
+        "2024-01-05T12:00:00+02:00",
+    ],
+)
+def test_malformed_end_exits_with_readable_message(bad_end, capsys, monkeypatch):
+    """--end must be exactly YYYY-MM-DD; malformed and datetime forms exit with code 2."""
+    monkeypatch.setattr(wa.Actography, "__call__", fail_if_called)
+    with pytest.raises(SystemExit) as exc_info:
+        wa.main(["--end", bad_end])
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 2
+    assert "--end must be an ISO date (YYYY-MM-DD)" in captured.err
+    assert repr(bad_end) in captured.err
+
+
 def test_end_before_start_exits_with_readable_message(capsys, monkeypatch):
     """An inverted date range is rejected before data is loaded or plotted."""
-    def fail_if_called(act):
-        raise AssertionError("invalid range must fail before data is loaded or plotted")
-
     monkeypatch.setattr(wa.Actography, "__call__", fail_if_called)
     with pytest.raises(SystemExit) as exc_info:
         wa.main(["--start", "2024-01-10", "--end", "2024-01-05"])
 
     captured = capsys.readouterr()
-    assert exc_info.value.code != 0
+    assert exc_info.value.code == 2
     assert "--end" in captured.err
     assert "--start" in captured.err
     assert "earlier" in captured.err
