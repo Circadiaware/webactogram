@@ -4,10 +4,10 @@
 # merge and the exact same build is published when a release is created:
 # - pull_request: builds and smoke-tests the executables on Linux, Windows and
 #   macOS and uploads them as workflow artifacts. Nothing is attached to a
-#   release.
-# - release (published): builds the same executables and attaches one asset
-#   per platform to that GitHub Release, named
-#   webactogram_<tag>_<platform> (with the .exe extension on Windows).
+#   release and the token is read-only.
+# - release (published): builds the same executables, then a separate job with
+#   contents: write attaches one asset per platform to that GitHub Release,
+#   named webactogram_<tag>_<platform> (with the .exe extension on Windows).
 #
 # There is no push-to-master trigger: a merge is already covered by the pull
 # request build, and building again on push would duplicate runner usage. The
@@ -33,10 +33,6 @@ jobs:
   pyinstaller-build:
     name: Build (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
-    # The release-asset upload uses the automatic GITHUB_TOKEN, which needs
-    # write access to repository contents to attach files to a release.
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -78,37 +74,53 @@ jobs:
             ./dist/webactogram --help > /dev/null
           fi
 
-      - name: Name release asset after tag and platform
-        if: github.event_name == 'release'
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          platform = os.environ["PLATFORM"]
-          tag = os.environ["RELEASE_TAG"]
-          suffix = ".exe" if platform == "windows" else ""
-          source = Path("dist") / f"webactogram{suffix}"
-          asset = f"webactogram_{tag}_{platform}{suffix}"
-          os.replace(source, asset)
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write(f"RELEASE_ASSET={asset}\n")
-          PY
-
       - name: Upload executable as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: webactogram_${{ matrix.platform }}
           path: dist/webactogram*
 
-      - name: Attach executable to GitHub Release
-        if: github.event_name == 'release'
+  attach-release-assets:
+    name: Attach binaries to GitHub Release
+    if: github.event_name == 'release'
+    needs: pyinstaller-build
+    runs-on: ubuntu-latest
+    # Only this release-only job receives write access to repository contents,
+    # so pull-request builds never run with a write-capable token.
+    permissions:
+      contents: write
+    steps:
+      - name: Download built executables
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          pattern: webactogram_*
+
+      - name: Name assets after release tag and platform
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Slashes are valid in Git tags but not in asset filenames, so flatten
+          # them to hyphens before building webactogram_<tag>_<platform>[.exe].
+          python - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"].replace("/", "-")
+          out = Path("release-assets")
+          out.mkdir()
+          for platform in ("linux", "windows", "macos"):
+              suffix = ".exe" if platform == "windows" else ""
+              source = Path("artifacts") / f"webactogram_{platform}" / f"webactogram{suffix}"
+              target = out / f"webactogram_{tag}_{platform}{suffix}"
+              shutil.copy2(source, target)
+          PY
+
+      - name: Attach executables to GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" "$RELEASE_ASSET" --repo "${{ github.repository }}" --clobber
+        run: gh release upload "$RELEASE_TAG" release-assets/* --repo "${{ github.repository }}" --clobber
