@@ -350,7 +350,7 @@ class Actography:
             cnx.commit()  # commit changes (this is necessary to close the connection, and is why we copy the history files to a temporary folder beforehand to avoid tampering the originals)
             cnx.close()  # close the connection
 
-            df.rename(inplace=True, columns={df.columns[0]: 'visit_time'})  # rename the column to 'visit_time' for consistency
+            df = df.rename(columns={df.columns[0]: 'visit_time'})  # rename the column to 'visit_time' for consistency
             df['visit_time'] = pd.to_datetime(df['visit_time'], errors='coerce').dropna()  # drop NaT values (and keep it as a DataFrame, because it will always return a Series since we are manipulating a single column)
 
             return df
@@ -420,7 +420,7 @@ class Actography:
 
             bdf = bdf.reindex(days, fill_value=0)  # reindex the dataframe with the date range and fill the NaN values with 0
             bdf['x'], bdf['y'] = (lambda x: (x.date, x.time))(bdf.index)  # create columns for the date and time
-            bdf.rename(columns={'visits': 'z'}, inplace=True)  # rename the visits column to z
+            bdf = bdf.rename(columns={'visits': 'z'})  # rename the visits column to z
 
             self.binned_df = bdf  # update the binned dataframe
 
