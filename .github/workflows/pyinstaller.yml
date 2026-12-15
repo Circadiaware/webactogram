@@ -1,24 +1,110 @@
-# Crossplatform pyInstaller builds using GitHub Actions
+# Cross-platform PyInstaller builds using GitHub Actions.
+#
+# Both triggers run the same build matrix so that a change is tested before
+# merge and the exact same build is published when a release is created:
+# - pull_request: builds and smoke-tests the executables on Linux, Windows and
+#   macOS and uploads them as workflow artifacts. Nothing is attached to a
+#   release.
+# - release (published): builds the same executables and attaches one asset
+#   per platform to that GitHub Release, named
+#   webactogram_<tag>_<platform> (with the .exe extension on Windows).
+#
+# There is no push-to-master trigger: a merge is already covered by the pull
+# request build, and building again on push would duplicate runner usage. The
+# release build at publication time is the authoritative build for an artifact.
+#
+# PyPI publishing is intentionally not configured: it would require repository
+# secrets and a PyPI-side trusted publisher that are not available here.
 
 name: pyinstaller
 
-on:  # TODO: instead of on push, build on release, to ease strain on Github actions runners.
-  push:
-    branches:
-      - master # $default-branch only works in Workflows templates, not in Workflows, see https://stackoverflow.com/questions/64781462/github-actions-default-branch-variable
+on:
   pull_request:
     branches:
       - master
+  release:
+    types:
+      - published
+
+permissions:
+  contents: read
 
 jobs:
   pyinstaller-build:
-    runs-on: [ ubuntu-latest, windows-latest, macos-latest ]
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    # The release-asset upload uses the automatic GITHUB_TOKEN, which needs
+    # write access to repository contents to attach files to a release.
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
     steps:
-      - name: Create Executable
-        uses: sayyid5416/pyinstaller@v1
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python_ver: '*'
-          spec: 'webactogram.spec'
-          #requirements: 'src/requirements.txt'
-          upload_exe_with_name: 'webactogram'
-          options: -F, -c, --hidden-import="pkg_resources.py2_warn", --hidden-import="pkg_resources.py3_warn", src/webactogram/webactogram.py
+          python-version: '3.11'
+
+      - name: Install package dependencies and PyInstaller
+        run: python -m pip install . pyinstaller
+
+      - name: Build standalone executable
+        run: pyinstaller --clean --noconfirm webactogram.spec
+
+      - name: Smoke test executable
+        shell: bash
+        run: |
+          # --help imports the full dependency stack but exits before touching
+          # the user's browser history or writing any file, so it is a safe
+          # check that the frozen binary actually starts.
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            ./dist/webactogram.exe --help > /dev/null
+          else
+            ./dist/webactogram --help > /dev/null
+          fi
+
+      - name: Name release asset after tag and platform
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          platform = os.environ["PLATFORM"]
+          tag = os.environ["RELEASE_TAG"]
+          suffix = ".exe" if platform == "windows" else ""
+          source = Path("dist") / f"webactogram{suffix}"
+          asset = f"webactogram_{tag}_{platform}{suffix}"
+          os.replace(source, asset)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"RELEASE_ASSET={asset}\n")
+          PY
+
+      - name: Upload executable as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: webactogram_${{ matrix.platform }}
+          path: dist/webactogram*
+
+      - name: Attach executable to GitHub Release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" "$RELEASE_ASSET" --repo "${{ github.repository }}" --clobber
