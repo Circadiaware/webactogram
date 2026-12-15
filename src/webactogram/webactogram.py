@@ -437,7 +437,8 @@ class Actography:
 
         def define_pcolormesh_args(self):
             """ define the x, y and z (color) data structure for plotting later on """
-            xx, yy, zz = self.act.dd, self.act.h2, np.tile(self.pcm['z'], (2, 1))  # tile the z array to create a 2D array
+            xx, yy, zz = self.act.dd, self.act.h2, self.pcm['z']
+            zz = np.vstack((zz, np.pad(zz, ((0,0),(0,1)))[:, 1:]))
 
             if not self.act.landscape:  # if vertical
                 xx, yy = yy, xx  # swap the x and y arrays
