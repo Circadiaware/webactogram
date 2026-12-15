@@ -1,2 +1,15 @@
 actograms/actogram*
 *.csv
+
+# Python packaging and PyInstaller build outputs
+build/
+dist/
+*.egg-info/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
+
+# Local virtual environments and isolated worktrees
+.venv/
+.worktrees/
