@@ -86,9 +86,9 @@ Plots are saved in a new sub-folder called `actograms` in the current working di
 
 The command line options are listed by `webactogram --help` and documented here:
 
-- `--freq <str>`: frequency (granularity) of the binned online/offline periods; default `'15T'` (15 minutes), for example `--freq '30T'`.
+- `--freq <str>`: frequency (granularity) of the binned online/offline periods; default `'15min'` (15 minutes), and legacy aliases such as `'15T'` are still accepted, for example `--freq '30min'`.
 - `--start <str>`: initial date to plot from, as an ISO date string; default `'2021-08-01'`, for example `--start '2022-01-01'`. The special value `'available'` sets the start date to `2000-01-01`.
-- `--end <str>`: end date of the actogram, as an ISO date string; default `None` (today), for example `--end '2022-02-01'`.
+- `--end <str>`: end date of the actogram, as an ISO date `YYYY-MM-DD`, inclusive through the end of the requested day; default is yesterday at the end of the day, for example `--end '2022-02-01'`.
 - `--hourly_blur <int>`: median filtering between binned time periods; default `0` (off), for example `--hourly_blur 5`.
 - `--daily_blur <int>`: median filtering between days; default `0` (off), for example `--daily_blur 3`.
 - `--normalize <int>`: normalizes search frequency against the maximum, then applies a binary mask (plot shows periods with some search history versus none); default `True` (on), pass `--normalize 0` to disable or `--normalize 1` to enable.
@@ -104,8 +104,8 @@ The command line options are listed by `webactogram --help` and documented here:
 Examples:
 
 ```bash
-webactogram --freq '15T' --daily_blur 3 --start '2020-01-01'
-webactogram --freq '30T' --printer_friendly
+webactogram --freq '15min' --daily_blur 3 --start '2020-01-01'
+webactogram --freq '30min' --printer_friendly
 webactogram --start '2022-01-01' --end '2022-02-01' --hourly_blur 5 --legacy
 ```
 
