@@ -41,6 +41,7 @@ import configparser
 import glob
 import os
 import random
+import re
 import shlex
 import sys
 import sqlite3
@@ -76,6 +77,29 @@ plt.close('all'); plt.style.use('default')  # close all plots and use default st
 for tick in ['xtick.minor.visible', 'ytick.minor.visible']:
     plt.rcParams[tick] = False  # disable minor ticks
 
+## Frequency aliases
+# pandas 2.x deprecated several frequency aliases with a FutureWarning and pandas 3.x removed them. Map the legacy spellings that users may have in their scripts to the current aliases before any pandas call sees them.
+_LEGACY_FREQ_ALIASES = {
+    'T': 'min',
+    'H': 'h',
+    'S': 's',
+    'L': 'ms',
+    'U': 'us',
+    'N': 'ns',
+}
+_FREQ_PATTERN = re.compile(r'^(?P<multiplier>\d*)(?P<unit>[A-Za-z]+)(?P<suffix>.*)$')
+
+
+def normalize_freq(freq: str) -> str:
+    """Translate legacy pandas frequency aliases such as '15T' or '1H' to their current spelling ('15min', '1h') while leaving modern aliases like 'min', 'h' and 'D' untouched."""
+    match = _FREQ_PATTERN.match(freq)
+    if match:
+        alias = _LEGACY_FREQ_ALIASES.get(match.group('unit'))
+        if alias is not None:
+            return f"{match.group('multiplier')}{alias}{match.group('suffix')}"
+    return freq
+
+
 ## Main class
 class Actography:
     def __init__(self, args):
@@ -83,7 +107,7 @@ class Actography:
         self.png = args.png  # save as png
         self.save_csv = args.csv  # save as csv
 
-        self.freq = args.freq
+        self.freq = normalize_freq(args.freq)  # normalize legacy aliases before pandas uses the frequency (and before deriving interval values from it)
         self.norm = args.normalize
         self.dblur = args.daily_blur
         self.hblur = args.hourly_blur
@@ -107,8 +131,10 @@ class Actography:
         self.df = pd.DataFrame() # activity dataframe (each row === site visit time)
         self.binned_df = pd.DataFrame() # df binned by interval (e.g. 15 min)
 
-        self.freq_intv = float(self.freq[:-1])/60  # frequency interval in hours
-        self.freq_no = int(24*60/float(self.freq[:-1]))  # frequency number
+        # Derive the interval from pandas itself instead of slicing the frequency string, so any supported alias (e.g. '15min', '1h', 'D') works.
+        freq_minutes = pd.Timedelta(pd.tseries.frequencies.to_offset(self.freq)) / pd.Timedelta(minutes=1)  # frequency interval in minutes
+        self.freq_intv = freq_minutes / 60  # frequency interval in hours
+        self.freq_no = int(24 * 60 / freq_minutes)  # frequency number
 
         self.h1 = np.linspace(0, 24, self.freq_no, endpoint=False)  # 24 hour range
         self.h2 = np.linspace(0, 48, 2*self.freq_no, endpoint=False)  # 48 hour range
@@ -800,7 +826,7 @@ Description: Generate actograms from web browsers history. This may help in retr
 This will output result files (a picture of the actogram plot and a csv file with all the detected browsers history) in an actograms folder.'''
 
     parser = argparse.ArgumentParser(add_help=True, description=desc, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument('--freq', type=str, action='store', default='15T', help='Frequency of the actogram. Default is 15T (15 minutes).')
+    parser.add_argument('--freq', type=str, action='store', default='15min', help='Frequency of the actogram. Default is 15min (15 minutes). Legacy aliases such as 15T are still accepted.')
 
     parser.add_argument('--start', type=str, action='store', default='2021-08-01', help='Start date of the actogram. Default is 2021-08-01.')
     parser.add_argument('--end', type=str, action='store', default=None, help='End date of the actogram. Default is None (today).')
