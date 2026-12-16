@@ -139,7 +139,18 @@ class Actography:
         self.h1 = np.linspace(0, 24, self.freq_no, endpoint=False)  # 24 hour range
         self.h2 = np.linspace(0, 48, 2*self.freq_no, endpoint=False)  # 48 hour range
 
-        self.end = dt.combine(dt.today() - timedelta(days=1), dt.max.time())  # end date
+        # End date: an explicit --end ISO date covers that whole calendar day, while omitting it preserves the historical default of yesterday's last instant.
+        if args.end is not None:
+            try:
+                # Require exactly YYYY-MM-DD (ASCII digits) so ISO datetimes and offsets are rejected rather than silently losing their time component.
+                if not isinstance(args.end, str) or re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', args.end) is None:
+                    raise ValueError
+                end_date = dt.fromisoformat(args.end).date()
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"--end must be an ISO date (YYYY-MM-DD); got {args.end!r}.") from exc
+            self.end = dt.combine(end_date, dt.max.time())  # keep the end datetime timezone-naive and inclusive of the requested day
+        else:
+            self.end = dt.combine(dt.today() - timedelta(days=1), dt.max.time())  # end date
 
         # TODO fix this to query intelligently (i.e., ignore 5% of early days
         # if they are isolated from rest, use a cutoff like 90% of data
@@ -151,6 +162,12 @@ class Actography:
             self.start = dt.fromisoformat(args.start)  # if start date is not None, set to the start date
         else:
             self.start = dt.fromisoformat('2000-01-01 00:00:00')  # otherwise, set to 2000-01-01 00:00:00
+
+        # Reject an inverted range before loading history, otherwise clipping would yield an empty or misleading actogram.
+        if self.end < self.start:
+            raise ValueError(
+                f"Invalid date range: --end ({self.end.date().isoformat()}) is earlier than --start ({self.start.date().isoformat()})."
+            )
 
     def __call__(self):
         self.__main__()
@@ -829,7 +846,7 @@ This will output result files (a picture of the actogram plot and a csv file wit
     parser.add_argument('--freq', type=str, action='store', default='15min', help='Frequency of the actogram. Default is 15min (15 minutes). Legacy aliases such as 15T are still accepted.')
 
     parser.add_argument('--start', type=str, action='store', default='2021-08-01', help='Start date of the actogram. Default is 2021-08-01.')
-    parser.add_argument('--end', type=str, action='store', default=None, help='End date of the actogram. Default is None (today).')
+    parser.add_argument('--end', type=str, action='store', default=None, help='End date of the actogram, inclusive (ISO format YYYY-MM-DD). Default is yesterday.')
 
     parser.add_argument('--hourly_blur', type=int, action='store', default=False, help='Hourly blur of the actogram. Default is 0 (no blur).')
     parser.add_argument('--daily_blur', type=int, action='store', default=False, help='Daily blur of the actogram. Default is 0 (no blur).')
@@ -844,7 +861,10 @@ This will output result files (a picture of the actogram plot and a csv file wit
 
     ARGS, UNK = parser.parse_known_args(argv)
 
-    act = Actography(ARGS)
+    try:
+        act = Actography(ARGS)
+    except ValueError as exc:
+        parser.error(str(exc))  # report invalid date arguments as a readable CLI error with a non-zero exit status
     act()
     return 0
 
