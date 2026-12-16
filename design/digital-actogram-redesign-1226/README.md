@@ -19,7 +19,7 @@ Download either or both files from this directory on the default branch and open
 
 ## Interpretation boundaries
 
-All visible events are deterministic synthetic data generated locally by each HTML file. Capture, platform permissions, pairing, QR scanning, network synchronization, and exports are simulated in the page: no real input is collected, no camera is used, no network request is made, and no real pairing or clinical processing occurs. The platform names and capability notes are illustrative UI copy, not verified operating-system behavior.
+Each HTML file generates synthetic activity data locally. Capture, platform permissions, pairing, QR scanning and network synchronization are simulated. The mockup does not collect real device activity, use the camera or contact a network service. Export creates real local SVG, PNG, JSON and CSV files from the synthetic data. The platform names and capability notes are illustrative UI copy, not verified operating-system behavior.
 
 The mockup displays a finite synthetic date range and fixed example views, but those display limits are not recording rules. The accepted design direction is that views and examples never limit recording: recording retains the earliest eligible history and continues prospectively while enabled. Model B represents the closer conceptual direction: within-person observations without assuming regular sleep, forcing drift, or applying a fixed population schedule. Both models, all hypothesis numbers, and the screening section are illustrative and unvalidated; they are not computed clinical outputs, scores, diagnoses, or validated clinical claims.
 
