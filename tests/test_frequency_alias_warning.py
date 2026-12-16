@@ -58,6 +58,18 @@ def _run_process_data(freq):
     return act
 
 
+def _pandas_recognizes_offset(freq):
+    """Return whether the installed pandas version recognizes this frequency alias.
+
+    Calendar aliases such as ME, QE and YE were only added in newer pandas releases, so tests for them must skip on older supported versions in the declared pandas>=1.3.4 range instead of failing as invalid syntax.
+    """
+    try:
+        pd.tseries.frequencies.to_offset(freq)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 @pytest.mark.parametrize(
     ('legacy', 'expected'),
     [
@@ -198,9 +210,8 @@ def test_actography_builds_matching_daily_bin_grid(freq, expected_bins):
     assert len(act.h1) * 2 == len(act.h2)
 
 
-@pytest.mark.parametrize('freq', ['MS', 'ME', 'QS', 'QE', 'YS', 'YE', 'W', '2W', 'B', '1B', 'BMS'])
-def test_non_fixed_calendar_aliases_raise_clear_error(freq):
-    """Calendar aliases with variable-length intervals must be rejected with an actionable error, not a pandas conversion crash."""
+def _assert_non_fixed_calendar_rejection(freq):
+    """Assert that Actography rejects a non-fixed calendar alias with the actionable non-fixed message."""
     with pytest.raises(ValueError) as exc_info:
         wa.Actography(_make_args(freq))
 
@@ -209,6 +220,21 @@ def test_non_fixed_calendar_aliases_raise_clear_error(freq):
     assert 'non-fixed calendar alias' in message
     assert 'fixed frequency' in message
     assert 'divides 24 hours evenly' in message
+
+
+# These calendar aliases exist across the declared pandas>=1.3.4 range, so they are always exercised.
+@pytest.mark.parametrize('freq', ['MS', 'QS', 'YS', 'W', '2W', 'B', '1B', 'BMS'])
+def test_non_fixed_calendar_aliases_raise_clear_error(freq):
+    """Calendar aliases with variable-length intervals must be rejected with an actionable error, not a pandas conversion crash."""
+    _assert_non_fixed_calendar_rejection(freq)
+
+
+@pytest.mark.parametrize('freq', ['ME', 'QE', 'YE'])
+def test_newer_pandas_calendar_aliases_are_rejected_when_supported(freq):
+    """ME, QE and YE were added in newer pandas releases; verify their rejection when available without breaking older supported pandas versions."""
+    if not _pandas_recognizes_offset(freq):
+        pytest.skip(f"{freq} is not recognized by pandas {pd.__version__}")
+    _assert_non_fixed_calendar_rejection(freq)
 
 
 @pytest.mark.parametrize(

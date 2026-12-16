@@ -35,6 +35,9 @@
 
 ## Imports
 
+# Postpone annotation evaluation (PEP 563) so annotations using built-in generics or PEP 604 unions remain importable on the declared Python 3.7 and 3.8 runtimes.
+from __future__ import annotations
+
 # Native IO
 import argparse
 import configparser
