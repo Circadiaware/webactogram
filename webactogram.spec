@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['src\\webactogram\\webactogram.py'],
+    ['src/webactogram/webactogram.py'],
     pathex=[],
     binaries=[],
     datas=[],

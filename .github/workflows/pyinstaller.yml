@@ -1,24 +1,172 @@
-# Crossplatform pyInstaller builds using GitHub Actions
+# Cross-platform PyInstaller builds using GitHub Actions.
+#
+# Both triggers run the same build matrix so that a change is tested before
+# merge and the exact same build is published when a release is created:
+# - pull_request: builds and smoke-tests the executables on Linux, Windows,
+#   macOS arm64 and macOS x86_64 and uploads them as workflow artifacts.
+#   Nothing is attached to a release and the token is read-only.
+# - release (published): builds the same executables, then a separate job with
+#   contents: write attaches four assets to that GitHub Release:
+#   webactogram_<tag>_linux, webactogram_<tag>_windows.exe,
+#   webactogram_<tag>_macos-arm64 and webactogram_<tag>_macos-x86_64.
+#   Characters that are unsafe in filenames (including / and #) are replaced
+#   with - in the tag portion of asset names; the original tag still selects
+#   the release. All four builds must succeed before the release job runs, so
+#   a missing architecture cannot be published silently under another name.
+#
+# There is no push-to-master trigger: a merge is already covered by the pull
+# request build, and building again on push would duplicate runner usage. The
+# release build at publication time is the authoritative build for an artifact.
+#
+# PyPI publishing is intentionally not configured: it would require repository
+# secrets and a PyPI-side trusted publisher that are not available here.
 
 name: pyinstaller
 
-on:  # TODO: instead of on push, build on release, to ease strain on Github actions runners.
-  push:
-    branches:
-      - master # $default-branch only works in Workflows templates, not in Workflows, see https://stackoverflow.com/questions/64781462/github-actions-default-branch-variable
+on:
   pull_request:
     branches:
       - master
+  release:
+    types:
+      - published
+
+permissions:
+  contents: read
 
 jobs:
   pyinstaller-build:
-    runs-on: [ ubuntu-latest, windows-latest, macos-latest ]
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+          # GitHub's standard macOS images are split by architecture:
+          # macos-latest is arm64 (Apple Silicon) and macos-26-intel is x64
+          # (Intel Macs). Separate builds with explicit architecture suffixes
+          # avoid shipping an arm64-only file under a generic macOS name.
+          - os: macos-latest
+            platform: macos-arm64
+          - os: macos-26-intel
+            platform: macos-x86_64
     steps:
-      - name: Create Executable
-        uses: sayyid5416/pyinstaller@v1
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
         with:
-          python_ver: '*'
-          spec: 'webactogram.spec'
-          #requirements: 'src/requirements.txt'
-          upload_exe_with_name: 'webactogram'
-          options: -F, -c, --hidden-import="pkg_resources.py2_warn", --hidden-import="pkg_resources.py3_warn", src/webactogram/webactogram.py
+          python-version: '3.11'
+
+      - name: Install package dependencies and PyInstaller
+        run: python -m pip install . pyinstaller
+
+      - name: Build standalone executable
+        run: pyinstaller --clean --noconfirm webactogram.spec
+
+      - name: Smoke test executable
+        shell: bash
+        run: |
+          # --help imports the full dependency stack but exits before touching
+          # the user's browser history or writing any file, so it is a safe
+          # check that the frozen binary actually starts.
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            ./dist/webactogram.exe --help > /dev/null
+          else
+            ./dist/webactogram --help > /dev/null
+          fi
+
+      - name: Upload executable as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: webactogram_${{ matrix.platform }}
+          path: dist/webactogram*
+
+  attach-release-assets:
+    name: Attach binaries to GitHub Release
+    if: github.event_name == 'release'
+    needs: pyinstaller-build
+    runs-on: ubuntu-latest
+    # Only this release-only job receives write access to repository contents,
+    # so pull-request builds never run with a write-capable token.
+    permissions:
+      contents: write
+    steps:
+      - name: Download built executables
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          pattern: webactogram_*
+
+      - name: Name assets after release tag and platform
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Git tags may contain slashes, hashes or other characters that are
+          # unsafe in filenames or that gh interprets (for example # as an
+          # asset-label separator). Keep only a conservative filename-safe set
+          # for the tag portion of webactogram_<tag>_<platform>[.exe].
+          python - <<'PY'
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          safe_tag = re.sub(r"[^A-Za-z0-9._+-]", "-", tag)
+          out = Path("release-assets")
+          out.mkdir()
+          for platform in ("linux", "windows", "macos-arm64", "macos-x86_64"):
+              suffix = ".exe" if platform == "windows" else ""
+              source = Path("artifacts") / f"webactogram_{platform}" / f"webactogram{suffix}"
+              target = out / f"webactogram_{safe_tag}_{platform}{suffix}"
+              if not source.is_file():
+                  raise SystemExit(f"Missing built executable: {source}")
+              shutil.copy2(source, target)
+          PY
+
+      - name: Attach executables to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Recompute the sanitized filename tag for the explicit asset list so
+          # both steps agree on safe names, while passing the original
+          # RELEASE_TAG unchanged to gh to select the release.
+          python - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          tag = os.environ["RELEASE_TAG"]
+          safe_tag = re.sub(r"[^A-Za-z0-9._+-]", "-", tag)
+          assets = [
+              f"release-assets/webactogram_{safe_tag}_linux",
+              f"release-assets/webactogram_{safe_tag}_windows.exe",
+              f"release-assets/webactogram_{safe_tag}_macos-arm64",
+              f"release-assets/webactogram_{safe_tag}_macos-x86_64",
+          ]
+          missing = [asset for asset in assets if not os.path.isfile(asset)]
+          if missing:
+              raise SystemExit(f"Missing release assets: {missing}")
+          subprocess.run(
+              [
+                  "gh",
+                  "release",
+                  "upload",
+                  tag,
+                  *assets,
+                  "--repo",
+                  os.environ["GITHUB_REPOSITORY"],
+                  "--clobber",
+              ],
+              check=True,
+          )
+          PY
