@@ -97,6 +97,9 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                 html = html.replace(TOKEN_MARKER, self.server.token)
                 self._send(200, html, CONTENT_TYPES[".html"])
                 return
+            if path == "/favicon.ico":
+                self._send(204, b"", "image/x-icon")
+                return
             if path in ("/app.js", "/r1a.css", "/app.css"):
                 target = self._static(path.lstrip("/"))
                 if target is None:
@@ -128,6 +131,10 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                         query.get("index", ["0"])[0],
                         query.get("offset", ["0"])[0],
                     )
+                    self._send_json(200, payload)
+                    return
+                if path == "/api/live/tape":
+                    payload = self.server.service.live_tape(query.get("limit", ["72"])[0])
                     self._send_json(200, payload)
                     return
                 if path == "/api/export":
@@ -175,11 +182,26 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                 action = payload.get("action", "")
                 if not isinstance(source_id, str) or not isinstance(action, str):
                     raise ValueError("source_id and action are required")
-                source = self.server.service.set_consent(source_id, action)
-                self._send_json(200, {"source": source})
+                attestation = payload.get("attestation")
+                source = self.server.service.set_consent(source_id, action, attestation=attestation)
+                self._send_json(200, {"source": source, "attestation": self.server.service.store.attestation_state()})
                 return
             if parsed.path == "/api/refresh":
                 self._send_json(200, self.server.service.refresh())
+                return
+            if parsed.path == "/api/live/config":
+                source_id = payload.get("source_id")
+                cadence = payload.get("cadence_seconds")
+                window = payload.get("window_seconds")
+                if not isinstance(source_id, str):
+                    raise ValueError("source_id is required")
+                config = self.server.service.configure_live(source_id, cadence, window)
+                self._send_json(200, {"config": config, "state": self.server.service.state()})
+                return
+            if parsed.path == "/api/live/tick":
+                force = bool(payload.get("force", False))
+                result = self.server.service.poll_live_once(force=force)
+                self._send_json(200, result)
                 return
             self._send_json(404, {"error": "not found"})
         except (ValueError, KeyError) as exc:

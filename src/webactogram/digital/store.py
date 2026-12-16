@@ -21,7 +21,13 @@ from .model import (
     validate_observed_offset,
 )
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "3"
+SOLE_USER_ATTESTATION = "sole_user_v1"
+LIVE_STATES = ("direct_input", "monitored_quiet", "unavailable")
+
+
+class AttestationRequired(ValueError):
+    """Raised when collection enablement lacks the recorded sole-user attestation."""
 
 
 def now_utc_us():
@@ -119,6 +125,25 @@ class ActogramStore:
                     duplicates INTEGER NOT NULL DEFAULT 0,
                     invalid INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS live_configs (
+                    source_id TEXT PRIMARY KEY,
+                    cadence_seconds INTEGER NOT NULL,
+                    window_seconds INTEGER NOT NULL,
+                    updated_utc_us INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS live_runs (
+                    device_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    cadence_seconds INTEGER NOT NULL,
+                    window_seconds INTEGER NOT NULL,
+                    observed_offset_minutes INTEGER,
+                    start_utc_us INTEGER NOT NULL,
+                    tick_count INTEGER NOT NULL,
+                    acquired_utc_us INTEGER NOT NULL,
+                    PRIMARY KEY (device_id, source_id, start_utc_us)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS idx_live_runs_source_time ON live_runs(source_id, start_utc_us);
                 CREATE TRIGGER IF NOT EXISTS observations_no_update
                 BEFORE UPDATE ON observations
                 BEGIN
@@ -133,6 +158,8 @@ class ActogramStore:
             )
             if self._get_meta(conn, "schema_version") is None:
                 conn.execute("INSERT INTO meta(key, value) VALUES('schema_version', ?)", (SCHEMA_VERSION,))
+            elif self._get_meta(conn, "schema_version") != SCHEMA_VERSION:
+                conn.execute("UPDATE meta SET value=? WHERE key='schema_version'", (SCHEMA_VERSION,))
             if self._get_meta(conn, "device_id") is None:
                 conn.execute("INSERT INTO meta(key, value) VALUES('device_id', ?)", ("dev_" + secrets.token_hex(8),))
 
@@ -177,18 +204,44 @@ class ActogramStore:
                 ),
             )
 
-    def set_consent(self, source_id, consent):
-        """Set explicit opt-in state: off, enabled or paused. Does not delete history."""
+    def attestation_state(self):
+        """Return categorical sole-user attestation metadata (no identifying data)."""
+
+        with self._open() as conn:
+            version = self._get_meta(conn, "sole_user_attestation")
+            at = self._get_meta(conn, "sole_user_attested_at_utc_us")
+        return {
+            "attested": version == SOLE_USER_ATTESTATION,
+            "version": version if version == SOLE_USER_ATTESTATION else None,
+            "attested_at_utc_us": int(at) if at and version == SOLE_USER_ATTESTATION else None,
+        }
+
+    def set_consent(self, source_id, consent, attestation=None):
+        """Set explicit opt-in state: off, enabled or paused. Does not delete history.
+
+        Enabling any source requires either a recorded sole-user attestation or the explicit ``SOLE_USER_ATTESTATION`` value supplied with the request. The attestation is recorded in local ``meta`` before consent changes, so a fresh raw API call or a restart cannot enable collection without it. No name, account or device identity is stored.
+        """
 
         if consent not in CONSENT_STATES:
             raise ValueError("unsupported consent state")
+        at = now_utc_us()
         with self._open() as conn:
-            cursor = conn.execute("UPDATE sources SET consent=? WHERE source_id=?", (consent, source_id))
-            if cursor.rowcount == 0:
+            source_exists = conn.execute("SELECT 1 FROM sources WHERE source_id=?", (source_id,)).fetchone()
+            if source_exists is None:
                 raise KeyError("unknown source")
+            if consent == "enabled" and self._get_meta(conn, "sole_user_attestation") != SOLE_USER_ATTESTATION:
+                if attestation != SOLE_USER_ATTESTATION:
+                    raise AttestationRequired("sole-user attestation required before enabling a source")
+                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('sole_user_attestation', ?)", (SOLE_USER_ATTESTATION,))
+                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('sole_user_attested_at_utc_us', ?)", (str(at),))
+                conn.execute(
+                    "INSERT INTO audit_events(at_utc_us, source_id, action, outcome) VALUES(?, ?, ?, ?)",
+                    (at, source_id, "attestation", "sole_user_v1"),
+                )
+            conn.execute("UPDATE sources SET consent=? WHERE source_id=?", (consent, source_id))
             conn.execute(
                 "INSERT INTO audit_events(at_utc_us, source_id, action, outcome) VALUES(?, ?, ?, ?)",
-                (now_utc_us(), source_id, "consent", consent),
+                (at, source_id, "consent", consent),
             )
 
     def list_sources(self):
@@ -291,6 +344,14 @@ class ActogramStore:
                 (at, source_id, status if error_code is None else error_code, inserted, duplicates, invalid),
             )
 
+    def set_source_status(self, source_id, status, error_code=None, acquired_utc_us=None, inserted=0):
+        at = now_utc_us() if acquired_utc_us is None else acquired_utc_us
+        with self._open() as conn:
+            conn.execute(
+                "UPDATE sources SET status=?, error_code=?, last_acquired_utc_us=?, last_inserted=? WHERE source_id=?",
+                (status, error_code, at, inserted, source_id),
+            )
+
     def add_coverage(self, source_id, evidence_kind, start_utc_us, end_utc_us, cadence_seconds=None, acquired_utc_us=None):
         """Record an explicit observed coverage span, never derived from missing timestamps."""
 
@@ -308,6 +369,153 @@ class ActogramStore:
                 """,
                 (self.device_id, source_id, evidence_kind, start_utc_us, end_utc_us, cadence_seconds, at),
             )
+
+    def set_live_config(self, source_id, cadence_seconds, window_seconds):
+        """Store the configurable poll interval and explicit input-recency window for a live source."""
+
+        for name, value in (("cadence_seconds", cadence_seconds), ("window_seconds", window_seconds)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > 3600:
+                raise ValueError("{} must be an integer between 1 and 3600 seconds".format(name))
+        with self._open() as conn:
+            exists = conn.execute("SELECT 1 FROM sources WHERE source_id=?", (source_id,)).fetchone()
+            if exists is None:
+                raise KeyError("unknown source")
+            conn.execute(
+                """
+                INSERT INTO live_configs(source_id, cadence_seconds, window_seconds, updated_utc_us)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    cadence_seconds=excluded.cadence_seconds,
+                    window_seconds=excluded.window_seconds,
+                    updated_utc_us=excluded.updated_utc_us
+                """,
+                (source_id, cadence_seconds, window_seconds, now_utc_us()),
+            )
+
+    def get_live_config(self, source_id):
+        with self._open() as conn:
+            row = conn.execute(
+                "SELECT source_id, cadence_seconds, window_seconds, updated_utc_us FROM live_configs WHERE source_id=?",
+                (source_id,),
+            ).fetchone()
+            return None if row is None else dict(row)
+
+    def list_live_configs(self):
+        with self._open() as conn:
+            return {
+                row["source_id"]: dict(row)
+                for row in conn.execute("SELECT source_id, cadence_seconds, window_seconds, updated_utc_us FROM live_configs")
+            }
+
+    def append_live_tick(self, source_id, state, timestamp_utc_us, cadence_seconds, window_seconds, observed_offset_minutes=None):
+        """Append one measured live tick, compressing only consecutive equal ticks losslessly.
+
+        Returns ``appended``, ``extended`` or ``duplicate``. A new run is started when the state, cadence, window, observed offset or tick spacing differs, so gaps, pauses and cadence changes are never merged or rewritten. A duplicate tick timestamp is ignored idempotently.
+        """
+
+        from .model import US_PER_SECOND
+
+        if state not in LIVE_STATES:
+            raise ValueError("unsupported live state")
+        for name, value in (("cadence_seconds", cadence_seconds), ("window_seconds", window_seconds)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > 3600:
+                raise ValueError("{} must be an integer between 1 and 3600 seconds".format(name))
+        offset = validate_observed_offset(observed_offset_minutes)
+        if not is_valid_timestamp_utc_us(timestamp_utc_us, now_utc_us()):
+            raise ValueError("invalid live tick timestamp")
+        device = self.device_id
+        cadence_us = cadence_seconds * US_PER_SECOND
+        acquired = now_utc_us()
+        with self._open() as conn:
+            source = conn.execute("SELECT 1 FROM sources WHERE source_id=?", (source_id,)).fetchone()
+            if source is None:
+                raise KeyError("unknown source")
+            rows = conn.execute(
+                "SELECT state, cadence_seconds, window_seconds, observed_offset_minutes, start_utc_us, tick_count FROM live_runs WHERE device_id=? AND source_id=? ORDER BY start_utc_us",
+                (device, source_id),
+            ).fetchall()
+            for row in rows:
+                run_cadence_us = row["cadence_seconds"] * US_PER_SECOND
+                delta = timestamp_utc_us - row["start_utc_us"]
+                if delta >= 0 and delta % run_cadence_us == 0 and delta // run_cadence_us < row["tick_count"]:
+                    return "duplicate"
+            if rows:
+                last = rows[-1]
+                last_cadence_us = last["cadence_seconds"] * US_PER_SECOND
+                expected_next = last["start_utc_us"] + last["tick_count"] * last_cadence_us
+                if (
+                    timestamp_utc_us == expected_next
+                    and last["state"] == state
+                    and last["cadence_seconds"] == cadence_seconds
+                    and last["window_seconds"] == window_seconds
+                    and last["observed_offset_minutes"] == offset
+                ):
+                    conn.execute(
+                        "UPDATE live_runs SET tick_count=tick_count+1 WHERE device_id=? AND source_id=? AND start_utc_us=?",
+                        (device, source_id, last["start_utc_us"]),
+                    )
+                    return "extended"
+            conn.execute(
+                """
+                INSERT INTO live_runs(
+                    device_id, source_id, state, cadence_seconds, window_seconds,
+                    observed_offset_minutes, start_utc_us, tick_count, acquired_utc_us
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (device, source_id, state, cadence_seconds, window_seconds, offset, timestamp_utc_us, acquired),
+            )
+            return "appended"
+
+    def read_live_runs(self, start_utc_us=None, end_utc_us=None, source_id=None):
+        """Read compressed live runs, optionally overlapping a display window."""
+
+        clauses = []
+        params = []
+        if source_id is not None:
+            clauses.append("source_id = ?")
+            params.append(source_id)
+        if start_utc_us is not None:
+            clauses.append("start_utc_us + tick_count * cadence_seconds * 1000000 > ?")
+            params.append(int(start_utc_us))
+        if end_utc_us is not None:
+            clauses.append("start_utc_us < ?")
+            params.append(int(end_utc_us))
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        sql = (
+            "SELECT device_id, source_id, state, cadence_seconds, window_seconds, observed_offset_minutes, "
+            "start_utc_us, tick_count, acquired_utc_us, "
+            "(start_utc_us + (tick_count - 1) * cadence_seconds * 1000000) AS last_tick_utc_us "
+            "FROM live_runs" + where + " ORDER BY start_utc_us, source_id"
+        )
+        with self._open() as conn:
+            return [dict(row) for row in conn.execute(sql, params)]
+
+    @staticmethod
+    def expand_live_runs(runs, start_utc_us=None, end_utc_us=None):
+        """Losslessly expand runs to exact tick records, optionally bounded for display/tape views."""
+
+        ticks = []
+        for run in runs:
+            cadence_us = run["cadence_seconds"] * 1_000_000
+            start = run["start_utc_us"]
+            for index in range(run["tick_count"]):
+                timestamp = start + index * cadence_us
+                if start_utc_us is not None and timestamp < start_utc_us:
+                    continue
+                if end_utc_us is not None and timestamp >= end_utc_us:
+                    break
+                ticks.append(
+                    {
+                        "source_id": run["source_id"],
+                        "state": run["state"],
+                        "timestamp_utc_us": timestamp,
+                        "cadence_seconds": run["cadence_seconds"],
+                        "window_seconds": run["window_seconds"],
+                        "observed_offset_minutes": run["observed_offset_minutes"],
+                    }
+                )
+        ticks.sort(key=lambda item: (item["timestamp_utc_us"], item["source_id"]))
+        return ticks
 
     def read_observations(self, start_utc_us=None, end_utc_us=None, columns=None):
         """Read observations in chronological order, optionally bounded for display views."""
@@ -376,8 +584,17 @@ class ActogramStore:
                     "evidence_kind": s["evidence_kind"],
                     "cadence_seconds": s["cadence_seconds"],
                     "consent": s["consent"],
+                    "capability_note": s["capability_note"],
                 }
                 for s in self.list_sources()
+            ],
+            "live_configs": list(self.list_live_configs().values()),
+            "live_runs": [
+                {name: run[name] for name in (
+                    "device_id", "source_id", "state", "cadence_seconds", "window_seconds",
+                    "observed_offset_minutes", "start_utc_us", "tick_count", "acquired_utc_us",
+                )}
+                for run in self.read_live_runs()
             ],
             "observations": observations,
         }

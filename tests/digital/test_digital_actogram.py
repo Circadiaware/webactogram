@@ -140,7 +140,7 @@ def test_chromium_opt_in_refresh_store_readback_and_content_exclusion(tmp_path):
     assert before_opt_in["results"][0]["status"] == "skipped"
     assert store.history_summary()["observation_count"] == 0
 
-    service.set_consent("browser:chromium:chrome:p1", "enable")
+    service.set_consent("browser:chromium:chrome:p1", "enable", attestation="sole_user_v1")
     first = service.refresh()
     result = first["results"][0]
     assert result["status"] == "ok"
@@ -248,7 +248,7 @@ def test_year_long_history_views_pause_and_resume_never_truncate(tmp_path):
     discovered = discover_browser_sources(platform_name="win32", home=tmp_path / "home", env=windows_env(tmp_path))
     store = ActogramStore(tmp_path / "store.sqlite3")
     service = DigitalActogramService(store, source_provider=lambda: discovered)
-    service.set_consent("browser:chromium:chrome:p1", "enable")
+    service.set_consent("browser:chromium:chrome:p1", "enable", attestation="sole_user_v1")
     result = service.refresh()
     assert result["results"][0]["inserted"] == 400
     snapshot = store.read_observations()
@@ -280,7 +280,7 @@ def test_year_long_history_views_pause_and_resume_never_truncate(tmp_path):
     conn.execute("INSERT INTO visits(id, url, visit_time, visit_duration, transition) VALUES(999, 999, ?, 1, 0)", (webkit,))
     conn.commit()
     conn.close()
-    service.set_consent("browser:chromium:chrome:p1", "enable")
+    service.set_consent("browser:chromium:chrome:p1", "enable", attestation="sole_user_v1")
     resumed = service.refresh()
     assert resumed["results"][0]["inserted"] == 1
     assert store.history_summary()["observation_count"] == 401
@@ -350,10 +350,72 @@ def test_source_errors_invalid_values_and_guest_profile_exclusion(tmp_path, monk
     store = ActogramStore(tmp_path / "store2.sqlite3")
     empty_source = BrowserSource(descriptor, tmp_path / "nope")
     service = DigitalActogramService(store, source_provider=lambda: [empty_source])
-    service.set_consent(descriptor.source_id, "enable")
+    service.set_consent(descriptor.source_id, "enable", attestation="sole_user_v1")
     result = service.refresh()
     assert result["results"][0]["status"] == "unavailable"
     assert store.history_summary()["observation_count"] == 0
+
+
+def test_sole_user_attestation_is_required_recorded_and_survives_restart(tmp_path):
+    from webactogram.digital.store import AttestationRequired, SOLE_USER_ATTESTATION
+
+    history, visits = make_windows_chrome(tmp_path)
+    discovered = discover_browser_sources(platform_name="win32", home=tmp_path / "home", env=windows_env(tmp_path))
+    store = ActogramStore(tmp_path / "attestation.sqlite3")
+    service = DigitalActogramService(store, source_provider=lambda: discovered)
+    assert service.state()["schema_version"] == "3"
+    assert service.state()["attestation"] == {"attested": False, "version": None, "attested_at_utc_us": None}
+
+    with pytest.raises(AttestationRequired):
+        store.set_consent("browser:chromium:chrome:p1", "enabled")
+    with pytest.raises(AttestationRequired):
+        store.set_consent("browser:chromium:chrome:p1", "enabled", attestation="shared-device")
+    assert store.attestation_state()["attested"] is False
+    assert store.list_sources()[0]["consent"] == "off"
+
+    with RunningServer(service) as server:
+        token = server.token
+        status, _, body = request_json(
+            server.base + "/api/consent", token=token, method="POST",
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable"},
+        )
+        assert status == 400
+        assert "attestation" in json.loads(body)["error"]
+        status, _, body = request_json(server.base + "/api/state", token=token)
+        assert json.loads(body)["sources"][0]["consent"] == "off"
+        assert json.loads(body)["attestation"]["attested"] is False
+        status, _, body = request_json(
+            server.base + "/api/consent", token=token, method="POST",
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable", "attestation": SOLE_USER_ATTESTATION},
+        )
+        assert status == 200
+        payload = json.loads(body)
+        assert payload["source"]["consent"] == "enabled"
+        assert payload["attestation"]["attested"] is True
+        assert payload["attestation"]["version"] == SOLE_USER_ATTESTATION
+        assert payload["attestation"]["attested_at_utc_us"] > 0
+
+    # A fresh store instance simulates an application restart: attestation and consent persist,
+    # schema metadata contains no profile path or identifying data, and existing observations remain readable.
+    reopened = ActogramStore(tmp_path / "attestation.sqlite3")
+    reopened_service = DigitalActogramService(reopened, source_provider=lambda: discovered)
+    restarted = reopened_service.state()
+    assert restarted["attestation"]["attested"] is True
+    assert restarted["sources"][0]["consent"] == "enabled"
+    conn = sqlite3.connect(tmp_path / "attestation.sqlite3")
+    meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+    conn.close()
+    assert meta["sole_user_attestation"] == SOLE_USER_ATTESTATION
+    assert set(meta) >= {"schema_version", "device_id", "sole_user_attestation", "sole_user_attested_at_utc_us"}
+    for sentinel in SENTINELS:
+        assert sentinel not in json.dumps(meta)
+    reopened_service.set_consent("browser:chromium:chrome:p1", "pause")
+    paused_state = reopened_service.state()
+    assert paused_state["sources"][0]["consent"] == "paused"
+    assert paused_state["attestation"]["attested"] is True
+    assert paused_state["history"]["observation_count"] == 0
+    reopened_service.set_consent("browser:chromium:chrome:p1", "stop")
+    assert reopened_service.state()["sources"][0]["consent"] == "off"
 
 
 class RunningServer:
@@ -434,7 +496,7 @@ def test_loopback_http_api_serves_real_ui_and_full_export(tmp_path):
 
         status, _, body = request_json(
             server.base + "/api/consent", token=token, method="POST",
-            body={"source_id": "browser:chromium:chrome:p1", "action": "enable"},
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable", "attestation": "sole_user_v1"},
         )
         assert status == 200
         status, _, body = request_json(server.base + "/api/refresh", token=token, method="POST", body={})

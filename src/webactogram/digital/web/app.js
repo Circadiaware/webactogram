@@ -34,6 +34,9 @@
     visible: new Set(),
     selected: null,
     binDetails: null,
+    liveTape: null,
+    livePolling: false,
+    liveTimer: null,
     setup: { choice: null, selected: new Set() }
   };
 
@@ -150,8 +153,36 @@
     });
     return api('/api/view?' + params.toString()).then(function (data) {
       state.view = data;
+      return api('/api/live/tape?limit=60').catch(function () { return null; });
+    }).then(function (tape) {
+      state.liveTape = tape;
       renderAll();
+      updateLiveTimer();
     });
+  }
+
+  function updateLiveTimer() {
+    var liveReady = state.api && state.api.sources.some(function (s) {
+      return s.is_live && s.consent === 'enabled' && s.live_config;
+    });
+    if (liveReady && !state.liveTimer) {
+      state.liveTimer = setInterval(tickLive, 1000);
+    } else if (!liveReady && state.liveTimer) {
+      clearInterval(state.liveTimer);
+      state.liveTimer = null;
+    }
+  }
+
+  function tickLive() {
+    if (state.livePolling) return;
+    if (!state.api || !state.api.sources.some(function (s) { return s.is_live && s.consent === 'enabled' && s.live_config; })) return;
+    state.livePolling = true;
+    api('/api/live/tick', { method: 'POST', body: '{}' }).then(function (result) {
+      var changed = (result.results || []).some(function (r) { return r.status === 'appended' || r.status === 'extended'; });
+      if (changed) return loadState().then(loadView);
+    }).catch(function () {
+      /* A transient tick failure leaves a gap; the next tick is measured independently and no quiet sample is invented. */
+    }).then(function () { state.livePolling = false; });
   }
 
   function reloadAll() {
@@ -185,10 +216,13 @@
 
   function renderBanner() {
     var enabled = state.api.sources.filter(function (s) { return s.consent === 'enabled'; }).length;
-    if (!enabled) {
+    var attested = state.api.attestation && state.api.attestation.attested;
+    if (!enabled && attested) {
+      els['onboarding-banner'].innerHTML = '<div><strong>Sole-user attestation recorded</strong>No source is currently enabled. Stored timestamps remain intact; enable a source only when you deliberately choose to collect again.</div><div class="banner-actions"><button type="button" class="btn small accent" data-setup-open>Review setup</button></div>';
+    } else if (!enabled) {
       els['onboarding-banner'].innerHTML = '<div><strong>First use</strong>Nothing is collected until you opt in. WebActogram is only for one person&rsquo;s personal, sole-user devices and profiles; shared or family device activity cannot be attributed here.</div><div class="banner-actions"><button type="button" class="btn small accent" data-setup-open>First-use setup</button></div>';
     } else {
-      els['onboarding-banner'].innerHTML = '<div><strong>Opted in</strong>Collection is enabled for ' + enabled + ' source' + (enabled === 1 ? '' : 's') + '. This build reads only retrospective timestamp-only browser history; live polling, pairing and mobile adapters are not yet included and are not simulated.</div><div class="banner-actions"><button type="button" class="btn small ghost" data-setup-open>Review setup</button></div>';
+      els['onboarding-banner'].innerHTML = '<div><strong>Opted in</strong>Collection is enabled for ' + enabled + ' source' + (enabled === 1 ? '' : 's') + '. Browser history is read retrospectively; live sampling runs only while enabled, configured and this page or the foreground collector is running. Pairing and mobile adapters are not included and are not simulated.</div><div class="banner-actions"><button type="button" class="btn small ghost" data-setup-open>Review setup</button></div>';
     }
   }
 
@@ -237,17 +271,32 @@
     var items = vis.map(function (s) {
       return '<span class="legend-item"><span class="swatch-dot swatch-role-' + sourceRole(s.source_id) + '" aria-hidden="true"></span><strong>' + esc(s.label) + '</strong> <span class="muted">lane</span></span>';
     });
-    items.push('<span class="legend-item"><span class="sw sw-proxy" aria-hidden="true"></span><strong>Indirect history</strong> timestamp in bin</span>');
-    items.push('<span class="legend-item"><span class="sw sw-missing" aria-hidden="true"></span><strong>Unavailable</strong> no timestamp; never quiet or zero</span>');
-    items.push('<span class="legend-item"><span class="chip ghost">Direct input, monitored quiet, live tape: not in this browser-only slice</span></span>');
+    items.push('<span class="legend-item"><span class="sw sw-pc" aria-hidden="true"></span><strong>Direct input</strong> live tick inside window</span>');
+    items.push('<span class="legend-item"><span class="sw sw-quiet" aria-hidden="true"></span><strong>Monitored quiet</strong> probe available, no input</span>');
+    items.push('<span class="legend-item"><span class="sw sw-missing" aria-hidden="true"></span><strong>Unavailable</strong> probe failed, no sample, or gap</span>');
+    items.push('<span class="legend-item"><span class="sw sw-proxy" aria-hidden="true"></span><strong>Indirect history</strong> retrospective timestamp</span>');
     els['legend'].innerHTML = items.join('');
   }
 
-  function cellStateFor(count) {
-    return count > 0 ? 'proxy' : 'missing';
+  function laneStateFor(day, sourceId, localBin) {
+    var counts = day.counts[sourceId] || [];
+    var browserCount = counts[localBin] || 0;
+    var live = day.live && day.live[sourceId];
+    var direct = live && live.direct_input ? (live.direct_input[localBin] || 0) : 0;
+    var quiet = live && live.monitored_quiet ? (live.monitored_quiet[localBin] || 0) : 0;
+    var missing = live && live.unavailable ? (live.unavailable[localBin] || 0) : 0;
+    if (browserCount > 0) return { state: 'proxy', browserCount: browserCount, direct: direct, quiet: quiet, missing: missing };
+    if (direct > 0) return { state: 'input', browserCount: 0, direct: direct, quiet: quiet, missing: missing };
+    if (missing > 0) return { state: 'missing', browserCount: 0, direct: direct, quiet: quiet, missing: missing };
+    if (quiet > 0) return { state: 'quiet', browserCount: 0, direct: direct, quiet: quiet, missing: missing };
+    return { state: 'missing', browserCount: 0, direct: 0, quiet: 0, missing: 0 };
   }
-  function laneWords(count) {
-    return count > 0 ? ('indirect history, ' + count + ' timestamp' + (count === 1 ? '' : 's')) : 'unavailable, no timestamp recorded';
+  function laneWords(info) {
+    if (info.state === 'proxy') return 'indirect history, ' + info.browserCount + ' timestamp' + (info.browserCount === 1 ? '' : 's');
+    if (info.state === 'input') return 'direct input, ' + info.direct + ' live tick' + (info.direct === 1 ? '' : 's');
+    if (info.state === 'quiet') return 'monitored quiet, ' + info.quiet + ' live tick' + (info.quiet === 1 ? '' : 's');
+    if (info.missing > 0) return 'unavailable, ' + info.missing + ' live tick' + (info.missing === 1 ? '' : 's');
+    return 'unavailable, no sample or timestamp recorded';
   }
 
   function renderGrid() {
@@ -269,7 +318,7 @@
     els['plot-caption'].innerHTML = '<b>' + esc(view.range.start) + ' to ' + esc(view.range.end) + '</b><span class="sep">/</span>' +
       esc(view.display_clock_label) + '<span class="sep">/</span>' + esc(bin) + '-min bins<span class="sep">/</span>' +
       (doublePlot ? '48-h double plot' : '24-h plot') + '<span class="sep">/</span>' + esc(filterLabel);
-    els['plot-extra'].innerHTML = '<span class="plot-badge ochre">Retrospective browser timestamps only</span>';
+    els['plot-extra'].innerHTML = '<span class="plot-badge ochre">Timestamp-only evidence (indirect history and live ticks)</span>';
 
     if (!view.days.length) {
       els['rows'].innerHTML = '<p class="panel-note">No days in the selected range.</p>';
@@ -303,11 +352,9 @@
         var ariaParts = [];
         var lanes = '';
         vis.forEach(function (s) {
-          var counts = actualDay.counts[s.source_id] || [];
-          var count = counts[localBin] || 0;
-          var st = cellStateFor(count);
-          lanes += '<span class="lane st-' + st + ' lane-role-' + sourceRole(s.source_id) + (vis.length === 1 ? ' solo-lane' : '') + '"></span>';
-          ariaParts.push(s.label + ' ' + laneWords(count));
+          var info = laneStateFor(actualDay, s.source_id, localBin);
+          lanes += '<span class="lane st-' + info.state + ' lane-role-' + sourceRole(s.source_id) + (vis.length === 1 ? ' solo-lane' : '') + '"></span>';
+          ariaParts.push(s.label + ' ' + laneWords(info));
         });
         var startMin = localBin * bin;
         var aria = dp.long + ', ' + clockLabel(startMin) + ' to ' + clockLabel(startMin + bin) + ' on the display clock: ' + ariaParts.join('; ') + '.';
@@ -331,8 +378,8 @@
       d.sources.forEach(function (s) { byId[s.source_id] = s; });
       var vis = visibleSources();
       var all = state.api.sources;
-      if (!d.sources.length) {
-        sourceRows = '<div class="insp-row missing-row"><span class="insp-mark"></span><div><div class="insp-src">Unavailable <small>no timestamp in bin</small></div><div class="insp-detail"><b>No observation was recorded in this bin.</b> Absence of timestamp is unavailable, not monitored quiet and not zero usage.</div></div><span class="chip ghost">Unavailable</span></div>';
+      if (!d.sources.length && !(d.live_sources && d.live_sources.length)) {
+        sourceRows = '<div class="insp-row missing-row"><span class="insp-mark"></span><div><div class="insp-src">Unavailable <small>no timestamp or live sample in bin</small></div><div class="insp-detail"><b>No observation or live sample was recorded in this bin.</b> Absence is unavailable, not monitored quiet and not zero usage.</div></div><span class="chip ghost">Unavailable</span></div>';
       } else {
         all.forEach(function (s) {
           var entry = byId[s.source_id];
@@ -349,18 +396,38 @@
             '<div class="bin-times">' + esc(times) + '</div></div><span class="chip ochre">' + entry.timestamps.length + ' indirect</span></div>';
         });
       }
+      if (d.live_sources && d.live_sources.length) {
+        d.live_sources.forEach(function (entry) {
+          var s = sourceById(entry.source_id) || { label: entry.source_id };
+          var stateLabels = { direct_input: 'Direct input', monitored_quiet: 'Monitored quiet', unavailable: 'Unavailable' };
+          var summary = [];
+          var times = entry.timestamps.slice(-16).map(function (t) {
+            var displayMs = Math.floor((t.timestamp_utc_us + state.offset * 60000000) / 1000);
+            var displayTime = new Date(displayMs).toISOString().slice(11, 19);
+            var offsetText = t.observed_offset_minutes == null ? 'unknown' : offsetLabelFromMinutes(t.observed_offset_minutes);
+            return displayTime + ' display / ' + t.timestamp_utc.slice(11, 19) + ' UTC ' + stateLabels[t.state] + ' (observed offset ' + offsetText + ')';
+          }).join('; ');
+          Object.keys(stateLabels).forEach(function (st) {
+            if (entry.counts[st]) summary.push(entry.counts[st] + ' ' + stateLabels[st].toLowerCase());
+          });
+          sourceRows += '<div class="insp-row"><span class="insp-mark ' + (sourceRole(entry.source_id) % 2 === 0 ? 'teal' : 'coral') + '"></span>' +
+            '<div><div class="insp-src">' + esc(s.label) + ' <small>live sampling</small></div>' +
+            '<div class="insp-detail"><b>' + esc(summary.join(' · ')) + ' in this bin.</b> Direct input is sampled recency inside the window; monitored quiet means the probe was available and no input occurred; unavailable never implies quiet.' + (entry.timestamps.length > 16 ? ' Showing last 16 ticks; full ticks remain in the store and export.' : '') + '</div>' +
+            '<div class="bin-times">' + esc(times) + '</div></div><span class="chip ghost">live ticks</span></div>';
+        });
+      }
     }
     els['inspector'].innerHTML = '<div class="panel-head"><div><div class="panel-kicker">Bin inspector &middot; display clock ' + esc(offsetLabelFromMinutes(state.offset)) + '</div><h2 class="panel-title">' + esc(dateInfo(sel.date).long) + '</h2></div><span class="chip ochre">' + esc(clockLabel(sel.binIndex * sel.binMinutes)) + '&ndash;' + esc(clockLabel((sel.binIndex + 1) * sel.binMinutes)) + '</span></div>' +
       (d ? '<div class="insp-clock"><span>' + esc(d.utc_start) + ' to ' + esc(d.utc_end) + ' UTC</span><span class="utc">&middot; display bin ' + esc(sel.binMinutes) + ' min</span></div>' : '<div class="insp-clock">Loading timestamps...</div>') +
       '<div class="insp-rule"></div>' + (d ? sourceRows : '') +
-      '<div class="inspector-foot warn"><span>Observed offsets are stored only when supplied by a source. This browser adapter converts epoch timestamps to UTC, so the observed offset remains unknown and the display clock is labeled as a view setting.</span></div>';
+      '<div class="inspector-foot warn"><span>Browser history converts epoch timestamps to UTC, so its observed offset is unknown. Live ticks store the offset observed at sampling time. The display clock is only a view setting; gaps are never filled or called quiet.</span></div>';
   }
 
   function renderLinkPanel() {
     var sources = state.api.sources;
     var rows = '';
     if (!sources.length) {
-      rows = '<div class="link-empty"><p>No supported browser history files were found in the standard locations for this platform. Nothing has been read. Mobile and live OS adapters arrive in later increments.</p></div>';
+      rows = '<div class="link-empty"><p>No browser history files or live probe sources were found for this platform. Nothing has been read.</p></div>';
     } else {
       rows = '<div class="device-list">' + sources.map(function (s) {
         var action = '';
@@ -369,31 +436,72 @@
         if (s.consent === 'enabled') action = '<button type="button" class="rec-toggle" data-consent-source="' + esc(s.source_id) + '" data-consent-action="pause"><span class="rec-ico"></span>Pause</button><button type="button" class="btn ghost small" data-consent-source="' + esc(s.source_id) + '" data-consent-action="stop">Stop</button>';
         var first = s.first_observation_utc_us != null ? dateFromUtcUs(s.first_observation_utc_us, state.offset) : 'none';
         var last = s.last_observation_utc_us != null ? dateFromUtcUs(s.last_observation_utc_us, state.offset) : 'none';
+        var summary = s.is_live
+          ? ('Live sampling source &middot; ' + esc(s.consent === 'enabled' ? 'foreground sampling active while configured' : 'sampling inactive') + '<br>Status: ' + esc(STATUS_LABEL[s.status] || s.status) + (s.last_acquired_utc_us ? ' &middot; last tick ' + esc(new Date(Math.floor(s.last_acquired_utc_us / 1000)).toISOString().replace('T', ' ').slice(0, 19)) + ' UTC' : ''))
+          : (esc(s.observation_count) + ' timestamps stored &middot; earliest ' + esc(first) + ' &middot; latest ' + esc(last) + '<br>Status: ' + esc(STATUS_LABEL[s.status] || s.status) + (s.last_acquired_utc_us ? ' &middot; last refresh ' + esc(new Date(Math.floor(s.last_acquired_utc_us / 1000)).toISOString().replace('T', ' ').slice(0, 19)) + ' UTC' : ''));
+        var liveControls = '';
+        if (s.is_live) {
+          var cfg = s.live_config;
+          var current = cfg ? cfg.cadence_seconds : 15;
+          var opts = [5, 15, 30, 60].map(function (v) {
+            return '<option value="' + v + '"' + (v === current ? ' selected' : '') + '>' + v + ' s</option>';
+          }).join('');
+          liveControls = '<div class="live-controls"><label class="tool-label" for="live-cad-' + esc(s.source_id) + '">Poll / window</label><select class="input" id="live-cad-' + esc(s.source_id) + '" data-live-select="' + esc(s.source_id) + '">' + opts + '</select>' +
+            '<button type="button" class="btn ghost small" data-live-config="' + esc(s.source_id) + '"' + (s.consent === 'enabled' ? '' : ' disabled') + '>Save cadence</button>' +
+            '<button type="button" class="btn ghost small" data-live-sample="' + esc(s.source_id) + '"' + (s.consent === 'enabled' && cfg ? '' : ' disabled') + '>Sample now</button>' +
+            '<span class="live-state-chip">' + (cfg ? ('cadence ' + cfg.cadence_seconds + 's &middot; window ' + cfg.window_seconds + 's') : 'not configured') + '</span>' +
+            (s.capability && s.capability.code ? '<span class="live-state-chip">' + esc(s.capability.code) + '</span>' : '') + '</div>';
+        }
         return '<div class="device-row"><span class="device-dot ' + (sourceRole(s.source_id) % 2 === 0 ? 'teal' : 'coral') + '"></span>' +
           '<div><div class="device-name">' + esc(s.label) + '<small>' + esc(s.family) + ' &middot; ' + esc(s.evidence_kind) + '</small></div>' +
-          '<div class="device-sub">' + esc(s.observation_count) + ' timestamps stored &middot; earliest ' + esc(first) + ' &middot; latest ' + esc(last) + '<br>Status: ' + esc(STATUS_LABEL[s.status] || s.status) + (s.last_acquired_utc_us ? ' &middot; last refresh ' + esc(new Date(Math.floor(s.last_acquired_utc_us / 1000)).toISOString().replace('T', ' ').slice(0, 19)) + ' UTC' : '') + '</div>' +
-          '<div class="source-capability">' + esc(s.capability_note) + '</div></div>' +
+          '<div class="device-sub">' + summary + '</div>' +
+          '<div class="source-capability">' + esc(s.capability_note) + '</div>' + liveControls + '</div>' +
           '<div class="device-actions"><span class="source-consent ' + esc(s.consent) + '">' + esc(CONSENT_LABEL[s.consent] || s.consent) + '</span>' + action + '</div></div>';
       }).join('') + '</div>';
     }
     els['link-panel'].innerHTML = '<div class="panel-head"><div><div class="panel-kicker">Record &amp; sources</div><h2 class="panel-title">One person&rsquo;s timestamp-only record</h2></div><button type="button" class="btn ghost small" id="panel-refresh">Refresh enabled</button></div>' +
       rows +
-      '<div class="inspector-foot"><span>Sole-user scope: shared or family device profiles are not attributable to one person here. Pausing or stopping collection never deletes stored timestamps. Stop means no further reads until you opt in again.</span></div>';
+      '<div class="inspector-foot"><span>Sole-user scope: shared or family device profiles are not attributable to one person here. Pausing or stopping collection never deletes stored timestamps. Live samples run only while enabled, configured and this page or the foreground collector is running; closed, paused or OS-suspended periods remain gaps, not quiet.</span></div>';
   }
 
   function renderTapePanel() {
     var sources = state.api.sources;
-    var rows = sources.length ? sources.map(function (s) {
+    var liveSources = sources.filter(function (s) { return s.is_live; });
+    var tape = state.liveTape || { ticks: [], runs: [] };
+    var liveRows = liveSources.map(function (s) {
+      var items = (tape.ticks || []).filter(function (item) { return item.source_id === s.source_id; });
+      var cells = items.map(function (item) {
+        if (item.gap) {
+          return '<span class="poll gap" title="No sample between ticks (paused, stopped, collector closed or OS suspended); not quiet"></span>';
+        }
+        var iso = new Date(Math.floor(item.timestamp_utc_us / 1000)).toISOString().replace('.000Z', 'Z');
+        var cls = item.state === 'direct_input' ? 'poll input p-primary' : (item.state === 'monitored_quiet' ? 'poll quiet' : 'poll missing');
+        var offset = item.observed_offset_minutes == null ? 'unknown' : offsetLabelFromMinutes(item.observed_offset_minutes);
+        return '<span class="' + cls + '" title="' + esc(iso + ' · ' + item.state + ' · cadence ' + item.cadence_seconds + 's · window ' + item.window_seconds + 's · observed offset ' + offset) + '"></span>';
+      }).join('');
+      var runs = (tape.runs || []).filter(function (run) { return run.source_id === s.source_id; });
+      var runPills = runs.slice(-6).map(function (run) {
+        var iso = new Date(Math.floor(run.start_utc_us / 1000)).toISOString().slice(11, 19);
+        return '<span class="run-pill">' + esc(iso) + ' UTC &middot; <b>' + esc(run.state) + '</b> &times; ' + run.tick_count + ' ticks (' + run.cadence_seconds + 's)</span>';
+      }).join('');
+      var cfg = s.live_config;
+      return '<div class="tape-row"><div class="tape-src"><span class="nm"><span class="swatch-dot swatch-role-' + sourceRole(s.source_id) + '"></span>' + esc(s.label) + '</span>' +
+        '<span class="meta">' + (cfg ? ('poll ' + cfg.cadence_seconds + 's &middot; window ' + cfg.window_seconds + 's') : 'configure poll cadence') + ' &middot; ' + esc(CONSENT_LABEL[s.consent] || s.consent) + '</span></div>' +
+        '<div class="tape-track-wrap">' + (cells ? '<div class="tape-track polls-60" role="img" aria-label="Recent live sampling ticks; gaps are not quiet">' + cells + '</div>' : '<p class="panel-note">No live ticks yet. Enable this source, save a cadence and let the page or foreground collector run; no sample is invented while closed or paused.</p>') +
+        (runs.length ? '<div class="tape-runs">' + runPills + '</div>' : '') + '</div></div>';
+    }).join('');
+    var browserRows = sources.filter(function (s) { return !s.is_live; }).map(function (s) {
       var first = s.first_observation_utc_us != null ? new Date(Math.floor(s.first_observation_utc_us / 1000)).toISOString().replace('.000Z', 'Z') : 'none';
       var last = s.last_observation_utc_us != null ? new Date(Math.floor(s.last_observation_utc_us / 1000)).toISOString().replace('.000Z', 'Z') : 'none';
       return '<div class="tape-summary-row"><div><strong>' + esc(s.label) + '</strong> <span class="meta">' + esc(s.family) + ' &middot; ' + esc(s.evidence_kind) + ' &middot; irregular historical events (no polling cadence)</span></div>' +
         '<div class="meta">earliest ' + esc(first) + ' &middot; latest ' + esc(last) + ' &middot; ' + esc(s.observation_count) + ' stored &middot; ' + esc(CONSENT_LABEL[s.consent] || s.consent) + '</div></div>';
-    }).join('') : '<p class="panel-note">No sources discovered yet. The timestamp tape populates only from real store records.</p>';
-    els['tape-panel'].innerHTML = '<div class="tape-head"><div><div class="panel-kicker">Coverage &amp; acquisition record</div><h2 class="panel-title">Timestamp-only source coverage</h2></div><span class="chip ghost">No simulated polls</span></div>' +
-      '<p class="panel-note">Retrospective browser timestamps have no polling cadence and do not cover quiet periods. Per-poll live tape appears only when a real live adapter is implemented; absent periods stay unavailable.</p>' +
-      '<div class="tape-rows">' + rows + '</div>' +
+    }).join('');
+    els['tape-panel'].innerHTML = '<div class="tape-head"><div><div class="panel-kicker">Coverage &amp; acquisition record</div><h2 class="panel-title">Sampling tape and source coverage</h2></div><span class="chip ghost">No simulated polls</span></div>' +
+      '<p class="panel-note">Live ticks are real measured sampling windows stored as lossless runs: solid = direct input evidence, grey = monitored quiet, hatch = unavailable probe result, and striped gap = no sample at all (paused, stopped, page/collector closed or OS suspended). A gap is never quiet, and retrospective browser timestamps never become quiet coverage.</p>' +
+      (liveRows ? '<div class="tape-rows">' + liveRows + '</div>' : '<p class="panel-note">No live probe source is available in this build for the current platform session.</p>') +
+      '<div class="tape-rows">' + (browserRows || '<p class="panel-note">No browser history sources discovered yet.</p>') + '</div>' +
       '<div class="tape-fields"><strong>Allowlisted fields:</strong><span class="field-chips">' +
-      ['device_id', 'source_id', 'evidence_kind', 'timestamp_utc_us', 'observed_offset_minutes', 'cadence_seconds', 'acquired_utc_us'].map(function (f) { return '<span class="field-chip">' + esc(f) + '</span>'; }).join('') +
+      ['device_id', 'source_id', 'evidence_kind', 'state', 'timestamp_utc_us', 'observed_offset_minutes', 'cadence_seconds', 'window_seconds', 'acquired_utc_us'].map(function (f) { return '<span class="field-chip">' + esc(f) + '</span>'; }).join('') +
       '</span><strong>Never collected:</strong><span class="field-chips">' +
       ['titles', 'URLs', 'page or media content', 'key values', 'cursor positions', 'application names', 'profile paths'].map(function (f) { return '<span class="field-chip never">' + esc(f) + '</span>'; }).join('') +
       '</span></div>';
@@ -419,14 +527,14 @@
     var canSubmit = sole && s.selected.size > 0;
     els['setup-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Deliberate opt-in &middot; one person only</div><h2 class="modal-title" id="setup-title">First-use setup</h2><p class="modal-sub">WebActogram serves one person using their own personal, sole-user devices and profiles. It cannot distinguish people sharing a device, so shared or family device histories are refused rather than guessed.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close setup">&times;</button></div>' +
       '<div class="modal-body">' +
-      '<p class="setup-p">Confirm the scope of the devices and browser profiles you want to include. Collection stays off until you explicitly enable a source, and you can pause or stop at any time without deleting stored timestamps.</p>' +
+      '<p class="setup-p">Confirm the scope of the devices and browser profiles you want to include. Collection stays off until you explicitly enable a source, and you can pause or stop at any time without deleting stored timestamps. The sole-user attestation is recorded locally with the enable action so a raw API call cannot skip onboarding.' + (state.api.attestation && state.api.attestation.attested ? ' <span class="chip teal">Sole-user attestation already recorded on this device</span>' : '') + '</p>' +
       '<div class="choice-cards"><button type="button" class="choice-card" data-setup-choice="sole" aria-pressed="' + (sole ? 'true' : 'false') + '"><strong><span class="radio"></span>My personal sole-user devices</strong><span>I am the only person using these devices and profiles; their activity can be attributed to me.</span></button>' +
       '<button type="button" class="choice-card" data-setup-choice="shared" aria-pressed="' + (shared ? 'true' : 'false') + '"><strong><span class="radio"></span>Shared or family device</strong><span>More than one person uses this device or profile; activity cannot be attributed to one person.</span></button></div>' +
       (shared ? '<div class="setup-refusal"><strong>Collection refused for shared or family devices.</strong> Pooling their activity under one person would fabricate attribution and violate the privacy boundary. No source will be enabled from this choice.</div>' : '') +
-      (sole ? '<h3 class="setup-h2">Choose sources to enable</h3><p class="setup-p">Each selected source is read with a narrow, read-only timestamp query. No URL, title, page text, application identity, key value or cursor position is selected, stored, logged or exported.</p><div class="setup-source-list">' + sourceRows + '</div>' +
-        '<div class="setup-capability"><h4>Included in this build</h4><p>Retrospective browser history formats on Windows, macOS and Linux: Chromium-family profiles (Chrome, Edge, Brave, Chromium), Firefox and Safari. Only timestamps and the allowlisted provenance fields cross the boundary. Views and exports never limit or delete stored history.</p></div>' +
-        '<div class="setup-capability"><h4>Not included yet &mdash; shown honestly, not simulated</h4><p>Live OS/browser polling and sampling tape, Windows/Linux capability adapters, Android Usage Access and iOS report-extension adapters, and pairing/sync are later milestones. No placeholder input generator, fake QR code or inert short code is shipped.</p></div>' : '') +
-      '</div><div class="modal-foot"><div class="note">WebActogram is not a medical device and does not diagnose, score or validate sleep. Missing browser periods are unavailable, not quiet.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button type="button" class="btn accent" id="setup-submit"' + (canSubmit ? '' : ' disabled') + '>Enable selected sources</button></div></div></div>';
+      (sole ? '<h3 class="setup-h2">Choose sources to enable</h3><p class="setup-p">Each selected source uses a narrow read-only timestamp query or timestamp-only recency probe. No URL, title, page text, application identity, key value or cursor position is selected, stored, logged or exported.</p><div class="setup-source-list">' + sourceRows + '</div>' +
+        '<div class="setup-capability"><h4>Included in this build</h4><p>Retrospective browser history formats on Windows, macOS and Linux (Chromium-family profiles, Firefox and Safari) plus timestamp-only live sampling with explicit poll cadence/window and sampling tape. Windows uses GetLastInputInfo recency without hooks or key content; Linux reports real unavailability when the session has no portable input-recency API; the macOS ioreg HIDIdleTime fallback is capability-qualified and unverified on a real Mac. Direct input, monitored quiet, unavailable and indirect history remain distinct states, and views or exports never delete stored history.</p></div>' +
+        '<div class="setup-capability"><h4>Not included yet &mdash; shown honestly, not simulated</h4><p>Pairing/sync, mobile editions, Android Usage Access and iOS report-extension adapters, a background autostart service, the participant build split and research/screening layers are later milestones. Live samples run only while enabled, configured and this page or the foreground collector is running; closed or OS-suspended periods stay gaps. No placeholder input generator, fake QR code or inert short code is shipped.</p></div>' : '') +
+      '</div><div class="modal-foot"><div class="note">WebActogram is not a medical device and does not diagnose, score or validate sleep. Missing browser periods and live sampling gaps are unavailable, not quiet.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button type="button" class="btn accent" id="setup-submit"' + (canSubmit ? '' : ' disabled') + '>Enable selected sources</button></div></div></div>';
   }
 
   function renderInvite() {
@@ -442,7 +550,7 @@
     els['export-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Local export &middot; full history</div><h2 class="modal-title">Export stored observations</h2><p class="modal-sub">Exports always include every stored observation regardless of the current date view. Fields are allowlisted: no titles, URLs, page or media content, application names, keys, cursor positions or profile paths can appear.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close export">&times;</button></div>' +
       '<div class="modal-body"><p class="panel-note">Stored observations: <strong>' + esc(h.observation_count) + '</strong>. Observations in the current view: <strong>' + esc(state.view ? state.view.view_observation_count : 0) + '</strong>. Exported record count: <strong>' + esc(h.observation_count) + '</strong> (full store).</p>' +
       '<div class="export-fields">' + fields.map(function (f) { return '<span class="field-chip">' + esc(f) + '</span>'; }).join('') + '</div>' +
-      '<p class="panel-note">Missing observed offsets are exported as null (empty in CSV), never filled from the display clock. Timestamps are UTC; provenance identifies the pseudonymous local device and logical source.</p>' +
+      '<p class="panel-note">Missing observed offsets are exported as null (empty in CSV), never filled from the display clock. Timestamps are UTC; provenance identifies the pseudonymous local device and logical source. JSON also includes lossless live sampling runs and cadence/window configuration; CSV lists the stored browser observation rows.</p>' +
       '<div class="export-actions"><button type="button" class="btn accent" id="download-json">Download JSON</button><button type="button" class="btn primary" id="download-csv">Download CSV</button></div></div>' +
       '<div class="modal-foot"><div class="note">Exports are generated locally and never uploaded or shared automatically.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Close</button></div></div></div>';
   }
@@ -519,7 +627,7 @@
       if (target.id === 'setup-submit') {
         if (!state.setup.choice || state.setup.choice !== 'sole' || !state.setup.selected.size) return;
         var ids = Array.from(state.setup.selected);
-        Promise.all(ids.map(function (id) { return api('/api/consent', { method: 'POST', body: JSON.stringify({ source_id: id, action: 'enable' }) }); }))
+        Promise.all(ids.map(function (id) { return api('/api/consent', { method: 'POST', body: JSON.stringify({ source_id: id, action: 'enable', attestation: 'sole_user_v1' }) }); }))
           .then(function () { closeDialog(els['setup-dialog']); toast('Opted in to ' + ids.length + ' source' + (ids.length === 1 ? '' : 's') + '. Press Refresh to read retrospective timestamps.'); return reloadAll(); })
           .catch(function (err) { toast(err.message); });
         return;
@@ -567,6 +675,27 @@
           state.visible.delete(toggleId);
         } else state.visible.add(toggleId);
         renderAll();
+        return;
+      }
+      if (target.hasAttribute('data-live-config')) {
+        var liveId = target.getAttribute('data-live-config');
+        var selectEl = document.getElementById('live-cad-' + liveId);
+        var cadence = selectEl ? Number(selectEl.value) : 15;
+        api('/api/live/config', { method: 'POST', body: JSON.stringify({ source_id: liveId, cadence_seconds: cadence, window_seconds: cadence }) })
+          .then(function () { toast('Live poll cadence saved: ' + cadence + ' s ticks, ' + cadence + ' s input-recency window.'); return reloadAll(); })
+          .catch(function (err) { toast(err.message); });
+        return;
+      }
+      if (target.hasAttribute('data-live-sample')) {
+        var sampleId = target.getAttribute('data-live-sample');
+        api('/api/live/tick', { method: 'POST', body: JSON.stringify({ force: true }) })
+          .then(function (result) {
+            var item = (result.results || []).filter(function (r) { return r.source_id === sampleId; })[0];
+            if (item && (item.status === 'appended' || item.status === 'extended')) toast('Live tick recorded: ' + item.state + ' (' + item.status + ').');
+            else if (item) toast('Live tick not recorded: ' + (item.reason || item.status || 'unavailable') + '.');
+            return reloadAll();
+          })
+          .catch(function (err) { toast(err.message); });
         return;
       }
       if (target.hasAttribute('data-consent-source')) {
