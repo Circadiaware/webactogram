@@ -27,6 +27,7 @@ def _make_args(freq):
         printer_friendly=False,
         legacy=False,
         start='available',
+        end=None,
     )
 
 

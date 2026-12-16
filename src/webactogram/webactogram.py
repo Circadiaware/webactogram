@@ -56,7 +56,7 @@ from collections.abc import Sequence
 # Path
 from pathlib import Path 
 # Browser history
-from browser_history import get_history
+import browser_history
 
 # Scientific stack
 import numpy as np
@@ -188,16 +188,131 @@ class Actography:
         self.ExportData(self, plot)  # export the data (to png or csv)
 
     def import_data_ext(self):
-        """ Import histories data using browser-history package """
-        outputs = get_history()
-        # his is a list of (datetime.datetime, url) tuples
-        histories = outputs.histories
-        # convert to a dataframe with the same structure as before, to stay compatible
-        df = pd.DataFrame((x[0] for x in histories), columns=['visit_time'])
-        df['visit_time'] = pd.to_datetime(df['visit_time'].dt.tz_localize(None), errors='coerce').dropna()  # drop NaT values (and keep it as a DataFrame, because it will always return a Series since we are manipulating a single column)
-            # TODO: browser-history.get_history() returns timezone-awake datetime objects, but the rest of the code compares against timezone-naive datetime objects, so for now we strip away the timezone-aware info using df['visit_time'].dt.tz_localize(None)
+        """ Import histories data using the browser-history package one browser at a time.
+
+        browser-history's top-level get_history() queries every supported browser in a single loop and only catches AssertionError, so one missing or unreadable profile (for example an Opera profile directory without its History file) aborts the whole import. Querying each browser separately and catching per-browser failures keeps all other browsers importable and lets us print a clear summary of detected, imported and skipped browsers.
+        """
+        histories_by_browser = []  # cleaned dataframes with valid timestamps, one per imported browser
+        detected_browsers = []  # supported browsers whose profile directory or history file exists
+        imported_browsers = []  # (browser name, number of imported visits)
+        skipped_browsers = []  # (browser name, human-readable reason)
+
+        try:
+            browser_classes = [browser_class for browser_class in browser_history.utils.get_browsers() if browser_class.is_supported()]
+        except Exception as exc:
+            print('Unable to enumerate supported browsers: {}: {}'.format(type(exc).__name__, exc), file=sys.stderr)
+            browser_classes = []
+
+        for browser_class in browser_classes:
+            browser_name = getattr(browser_class, 'name', browser_class.__name__)
+
+            try:
+                browser = browser_class()
+            except Exception as exc:
+                skipped_browsers.append((browser_name, 'could not initialise browser: {}: {}'.format(type(exc).__name__, exc)))
+                continue
+
+            history_dir = getattr(browser, 'history_dir', None)
+            history_dir_exists = history_dir is not None and os.path.isdir(history_dir)
+
+            try:
+                candidate_paths = [path for path in browser.paths(browser.history_file) if path is not None]
+            except Exception as exc:
+                if history_dir_exists:
+                    detected_browsers.append(browser_name)
+                skipped_browsers.append((browser_name, 'could not inspect history files: {}: {}'.format(type(exc).__name__, exc)))
+                continue
+
+            # browser_history.profiles() returns ['.'] for browsers without multi-profile support whenever the browser directory exists, even if the history file itself is missing; filter only existing regular files before calling fetch_history(), because its os.path.getsize() call is what crashed on absent Opera History files.
+            existing_paths = []
+            for path in candidate_paths:
+                try:
+                    if os.path.isfile(path):
+                        existing_paths.append(path)
+                except OSError:
+                    continue
+
+            if existing_paths or history_dir_exists:
+                detected_browsers.append(browser_name)
+
+            if not existing_paths:
+                if history_dir_exists:
+                    if candidate_paths:
+                        missing_paths = ', '.join(str(path) for path in candidate_paths)
+                        skipped_browsers.append((browser_name, 'history file not found: {}'.format(missing_paths)))
+                    else:
+                        skipped_browsers.append((browser_name, 'no history file found in {}'.format(history_dir)))
+                else:
+                    skipped_browsers.append((browser_name, 'not installed (history directory not found)'))
+                continue
+
+            try:
+                outputs = browser.fetch_history(history_paths=existing_paths)
+                browser_histories = list(outputs.histories)
+            except Exception as exc:
+                # A missing, locked, unreadable or corrupt SQLite history must only skip this browser, never abort the whole import.
+                skipped_browsers.append((browser_name, 'could not read history: {}: {}'.format(type(exc).__name__, exc)))
+                continue
+
+            if not browser_histories:
+                skipped_browsers.append((browser_name, 'no history entries found'))
+                continue
+
+            browser_df = self._clean_history_dataframe(browser_histories)
+            if browser_df.empty:
+                skipped_browsers.append((browser_name, 'no valid visit timestamps found'))
+                continue
+
+            histories_by_browser.append(browser_df)
+            imported_browsers.append((browser_name, len(browser_df)))
+
+        if histories_by_browser:
+            # Concatenate per-browser frames in one pass (linear complexity), then restore the chronological ordering that browser_history.get_history() used to provide globally.
+            df = pd.concat(histories_by_browser, ignore_index=True).sort_values('visit_time', kind='mergesort').reset_index(drop=True)
+        else:
+            df = pd.DataFrame({'visit_time': pd.Series(dtype='datetime64[ns]')})
+
+        self._print_import_summary(detected_browsers, imported_browsers, skipped_browsers)
+
+        if df.empty:
+            print('No browser history could be imported. Make sure a supported browser has been used on this computer and that its history file is readable. See the summary above for each skipped browser and its reason. You can also try the legacy importer with --legacy.', file=sys.stderr)
+            raise SystemExit(1)
+
         self.df = df
         return df
+
+    @staticmethod
+    def _clean_history_dataframe(histories):
+        """ Convert browser-history entries into a clean visit_time DataFrame.
+
+        browser-history returns timezone-aware datetime objects while the rest of WebActogram compares them against timezone-naive values, so strip the timezone without changing the reported wall-clock time. Rows with missing or invalid timestamps are removed with dropna(subset=...) on the frame itself; assigning a shortened Series back into the original column leaves a misaligned/NaT row behind instead of dropping it.
+        """
+        timestamps = [entry[0] for entry in histories]
+        if not timestamps:
+            return pd.DataFrame({'visit_time': pd.Series(dtype='datetime64[ns]')})
+        parsed = pd.to_datetime(pd.Series(timestamps), errors='coerce')
+        if isinstance(parsed.dtype, pd.DatetimeTZDtype):
+            parsed = parsed.dt.tz_localize(None)
+        df = pd.DataFrame({'visit_time': parsed})
+        df = df.dropna(subset=['visit_time']).reset_index(drop=True)
+        return df
+
+    @staticmethod
+    def _print_import_summary(detected_browsers, imported_browsers, skipped_browsers):
+        """ Print a clear summary of the per-browser browser-history import. """
+        print('Browser history import summary:')
+        print('  Detected: {}'.format(', '.join(detected_browsers) if detected_browsers else 'none'))
+        if imported_browsers:
+            imported_text = ', '.join('{} ({} {})'.format(name, count, 'visit' if count == 1 else 'visits') for name, count in imported_browsers)
+        else:
+            imported_text = 'none'
+        print('  Imported: {}'.format(imported_text))
+        if skipped_browsers:
+            print('  Skipped:')
+            for name, reason in skipped_browsers:
+                print('    {}: {}'.format(name, reason))
+        else:
+            print('  Skipped: none')
 
     class ImportData:
         def __init__(self, act):
@@ -368,7 +483,8 @@ class Actography:
             cnx.close()  # close the connection
 
             df = df.rename(columns={df.columns[0]: 'visit_time'})  # rename the column to 'visit_time' for consistency
-            df['visit_time'] = pd.to_datetime(df['visit_time'], errors='coerce').dropna()  # drop NaT values (and keep it as a DataFrame, because it will always return a Series since we are manipulating a single column)
+            df['visit_time'] = pd.to_datetime(df['visit_time'], errors='coerce')  # coerce invalid SQLite datetimes to NaT
+            df = df.dropna(subset=['visit_time'])  # drop invalid rows on the frame itself instead of assigning a shortened Series back (which would leave misaligned NaT rows behind)
 
             return df
 
