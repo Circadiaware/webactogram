@@ -265,6 +265,40 @@ def test_lan_encrypted_two_instance_pair_sync_security_replay_and_privacy(tmp_pa
         http_b.stop()
 
 
+def test_lan_pair_reconnects_after_service_restart_when_preferred_port_is_available(tmp_path):
+    host = _lan_host_or_skip()
+    service_a = make_service(tmp_path, "ra", lan_host=host)
+    service_b = make_service(tmp_path, "rb", lan_host=host)
+    add_recent_observations(service_a, 2, base_offset=0)
+    add_recent_observations(service_b, 1, base_offset=1)
+    lan_a = service_a.enable_lan_share(host=host, ttl_seconds=300)
+    lan_b = service_b.enable_lan_share(host=host, ttl_seconds=300)
+    invite = service_a.create_invite(lan_a["base_url"])
+    joined = service_b.claim_invite(invite["url"], invite["code"], "http://127.0.0.1:9", own_lan_base_url=lan_b["base_url"])
+    assert joined["sync"]["results"][0]["status"] == "ok"
+    assert len(service_b.store.read_observations()) == 3
+    old_port = lan_b["port"]
+    service_b.disable_lan_share()
+    service_a.disable_lan_share()
+    # New service instance over the same local store simulates an application restart.
+    restarted_store = ActogramStore(tmp_path / "rb" / "actogram.sqlite3")
+    service_b2 = DigitalActogramService(restarted_store, source_provider=lambda: [], live_sources_provider=lambda: [])
+    service_b2.lan_manager._hosts_provider = lambda: [host]
+    lan_b2 = service_b2.enable_lan_share(host=host, ttl_seconds=300)
+    assert lan_b2["port"] == old_port
+    lan_a2 = service_a.enable_lan_share(host=host, ttl_seconds=300)
+    assert lan_a2["port"] == lan_a["port"]
+    now_us = int(time.time()) * 1_000_000
+    new_stamp = now_us - 2 * 1_000_000
+    service_a.store.ingest_observations("browser:lan-test", "indirect_history", [new_stamp])
+    result = service_a.sync_peer()["results"][0]
+    assert result["status"] == "ok"
+    assert new_stamp in {row["timestamp_utc_us"] for row in service_b2.store.read_observations()}
+    assert len(service_b2.store.read_observations()) == 4
+    service_a.disable_lan_share()
+    service_b2.disable_lan_share()
+
+
 def test_lan_traffic_is_encrypted_on_the_wire_and_wrong_handshake_fails(tmp_path):
     host = _lan_host_or_skip()
     server_service = make_service(tmp_path, "srv", lan_host=host)

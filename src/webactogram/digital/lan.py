@@ -373,8 +373,18 @@ class LanShareManager:
                 return self.status()
             self._stop_locked()
             expires = self._clock() + ttl_seconds * 1_000_000
-            server = LanEncryptedServer(chosen, self.service, expires_utc_us=expires, port=self._last_port).start()
+            preferred_port = self._last_port
+            if not preferred_port:
+                try:
+                    preferred_port = int(self.service.store.get_setting("lan_preferred_port", "0") or "0")
+                except (ValueError, OSError):
+                    preferred_port = 0
+            server = LanEncryptedServer(chosen, self.service, expires_utc_us=expires, port=preferred_port).start()
             self._last_port = server.port
+            try:
+                self.service.store.set_setting("lan_preferred_port", str(server.port))
+            except OSError:
+                pass
             base_url = "wa-lan://{}:{}".format(chosen, server.port)
             self._server = server
             self._state = {

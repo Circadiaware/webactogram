@@ -200,6 +200,15 @@ class ActogramStore:
         row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return None if row is None else row["value"]
 
+    def get_setting(self, key, default=None):
+        with self._open() as conn:
+            value = self._get_meta(conn, key)
+            return default if value is None else value
+
+    def set_setting(self, key, value):
+        with self._open() as conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)", (key, str(value)))
+
     @property
     def device_id(self):
         with self._open() as conn:
