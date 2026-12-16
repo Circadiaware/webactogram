@@ -1,0 +1,24 @@
+name: WebActogram
+options:
+  bundleIdPrefix: org.webactogram.digital
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  WebActogram:
+    type: application
+    platform: iOS
+    sources:
+      - path: WebActogram
+        excludes:
+          - Info.plist
+    resources:
+      - path: WebActogram/Web
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.webactogram.digital.ios
+        INFOPLIST_FILE: WebActogram/Info.plist
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
