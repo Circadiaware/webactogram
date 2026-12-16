@@ -124,7 +124,7 @@ def test_live_engine_distinct_states_lossless_runs_gaps_pause_resume_and_multi_d
     ]
     service, store, clock, probe = make_live_service(tmp_path, queue)
     state = service.state()
-    assert state["schema_version"] == "3"
+    assert state["schema_version"] == "4"
     assert state["capabilities"]["live_polling"] is True
     assert state["sources"][0]["is_live"] is True
     assert state["sources"][0]["consent"] == "off"

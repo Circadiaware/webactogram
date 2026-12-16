@@ -4,13 +4,60 @@ from __future__ import annotations
 
 import csv
 import datetime as _dt
+import hashlib
+import hmac
 import io
+import json
+import secrets
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import List, Optional
+
+from .qr import qr_svg
 
 from .browser_sources import discover_browser_sources, read_browser_timestamps
 from .live import LiveSample, default_live_sources, probe_for_source
 from .model import EVIDENCE_DIRECT_INPUT, OBSERVATION_FIELDS, US_PER_DAY, US_PER_MINUTE, US_PER_SECOND
 from .store import LIVE_STATES, iso_from_utc_us, now_utc_us
+
+
+class PairAuthError(Exception):
+    """Pairing credentials are missing, malformed, stale or do not match a paired device."""
+
+
+class PairReplayError(Exception):
+    """A sync request identifier was already seen for this pair."""
+
+
+PAIR_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIR_INVITE_TTL_US = 5 * 60 * 1_000_000
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def validate_loopback_base_url(value):
+    """Allow only explicit loopback http URLs; no LAN/TLS exposure is silently enabled."""
+
+    if not isinstance(value, str) or len(value) > 200:
+        raise ValueError("invalid loopback URL")
+    parsed = urllib.parse.urlsplit(value.strip())
+    if parsed.scheme != "http" or parsed.username is not None or parsed.password is not None:
+        raise ValueError("only plain loopback http URLs are supported in this build")
+    if parsed.hostname not in LOOPBACK_HOSTS or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("only loopback URLs without paths are supported in this build")
+    if parsed.port is None or not (1 <= parsed.port <= 65535):
+        raise ValueError("loopback URL must include a port")
+    host = "[::1]" if parsed.hostname == "::1" else parsed.hostname
+    return "http://{}:{}".format(host, parsed.port)
+
+
+def _pair_code_hash(code):
+    return hashlib.sha256(str(code).encode("utf-8")).hexdigest()
+
+
+def _pair_payload(code, base_url):
+    parsed = urllib.parse.urlsplit(base_url)
+    return "wa-pair://{}:{}/{}".format(parsed.hostname, parsed.port, code)
 
 
 class DigitalActogramService:
@@ -37,6 +84,7 @@ class DigitalActogramService:
         self._reader = acquisition_reader or read_browser_timestamps
         self._clock = clock or now_utc_us
         self._source_paths = {}
+        self._peer_timeout = 5.0
 
     def sync_sources(self):
         """Register discovered browser and live source metadata without reading any history or input."""
@@ -72,6 +120,33 @@ class DigitalActogramService:
                     source["capability"] = capability() if callable(capability) else None
                 except Exception:
                     source["capability"] = None
+        known_ids = {item["source_id"] for item in sources}
+        for extra in self.store.extra_synced_sources():
+            if extra["source_id"] in known_ids:
+                continue
+            is_live_remote = extra["source_id"].startswith("live:")
+            sources.append(
+                {
+                    "source_id": extra["source_id"],
+                    "label": extra["source_id"] + " (synced)",
+                    "family": "synced_live" if is_live_remote else "synced_browser",
+                    "evidence_kind": extra["evidence_kind"],
+                    "cadence_seconds": None,
+                    "capability_note": "Synced timestamps from a paired device; provenance stays per device and same-bin events are not called simultaneous.",
+                    "consent": "synced",
+                    "status": "synced",
+                    "error_code": None,
+                    "last_acquired_utc_us": None,
+                    "last_inserted": 0,
+                    "last_duplicates": 0,
+                    "first_observation_utc_us": None,
+                    "last_observation_utc_us": None,
+                    "observation_count": extra["count"],
+                    "is_live": is_live_remote,
+                    "live_config": None,
+                    "capability": None,
+                }
+            )
         return sources, configs
 
     def state(self):
@@ -87,6 +162,14 @@ class DigitalActogramService:
             "history": history,
             "attestation": self.store.attestation_state(),
             "storage": {"local_only": True, "retention": "all_stored_history"},
+            "pairs": self._public_pairs(),
+            "paired_devices": self.store.device_summaries(),
+            "pairing": {
+                "loopback_only": True,
+                "lan_exposure": False,
+                "transport_security": "loopback HTTP only; no LAN or TLS exposure in this build",
+                "invite_ttl_seconds": 300,
+            },
             "live_summary": {
                 "tick_count": sum(run["tick_count"] for run in live_runs),
                 "run_count": len(live_runs),
@@ -94,7 +177,7 @@ class DigitalActogramService:
             "capabilities": {
                 "retrospective_browser_sources": True,
                 "live_polling": True,
-                "pairing_sync": False,
+                "pairing_sync": True,
                 "os_adapters": [s["family"] for s in sources if s["is_live"]],
             },
         }
@@ -201,6 +284,7 @@ class DigitalActogramService:
             for index in range(first_index, run["tick_count"]):
                 ticks.append(
                     {
+                        "device_id": run["device_id"],
                         "source_id": run["source_id"],
                         "state": run["state"],
                         "timestamp_utc_us": run["start_utc_us"] + index * cadence_us,
@@ -505,6 +589,7 @@ class DigitalActogramService:
             )
             entry["timestamps"].append(
                 {
+                    "device_id": row["device_id"],
                     "timestamp_utc_us": row["timestamp_utc_us"],
                     "timestamp_utc": iso_from_utc_us(row["timestamp_utc_us"]),
                     "observed_offset_minutes": row["observed_offset_minutes"],
@@ -523,8 +608,14 @@ class DigitalActogramService:
                 },
             )
             entry["counts"][tick["state"]] += 1
+            device_id = None
+            for run in live_runs:
+                if run["source_id"] == tick["source_id"] and run["start_utc_us"] <= tick["timestamp_utc_us"] < run["start_utc_us"] + run["tick_count"] * run["cadence_seconds"] * US_PER_SECOND:
+                    device_id = run["device_id"]
+                    break
             entry["timestamps"].append(
                 {
+                    "device_id": device_id,
                     "state": tick["state"],
                     "timestamp_utc_us": tick["timestamp_utc_us"],
                     "timestamp_utc": iso_from_utc_us(tick["timestamp_utc_us"]),
@@ -546,6 +637,224 @@ class DigitalActogramService:
             "utc_end": iso_from_utc_us(end_utc),
             "sources": [by_source[key] for key in sorted(by_source)],
             "live_sources": [live_by_source[key] for key in sorted(live_by_source)],
+        }
+
+    # ---------- Explicit pairing and local-first loopback sync ----------
+    def _public_pairs(self):
+        return [
+            {
+                "pair_id": pair["pair_id"],
+                "peer_device_id": pair["peer_device_id"],
+                "peer_label": pair["peer_label"],
+                "peer_base_url": pair["peer_base_url"],
+                "last_sync_utc_us": pair["last_sync_utc_us"],
+                "last_sync_status": pair["last_sync_status"],
+                "last_imported": pair["last_imported"],
+                "last_exported": pair["last_exported"],
+            }
+            for pair in self.store.list_pairs()
+        ]
+
+    def pairing_status(self):
+        devices = self.store.device_summaries()
+        return {
+            "device_id": self.store.device_id,
+            "pairs": self._public_pairs(),
+            "paired_devices": devices,
+            "loopback_only": True,
+            "lan_exposure": False,
+            "transport_security": "loopback HTTP only; no LAN or TLS exposure in this build",
+            "invite_ttl_seconds": 300,
+        }
+
+    def create_invite(self, base_url):
+        """Explicit invite creation: short-lived single-use code, hashed at rest; raw code shown once."""
+
+        base_url = validate_loopback_base_url(base_url)
+        now = self._clock()
+        code = "".join(secrets.choice(PAIR_CODE_ALPHABET) for _ in range(8))
+        expires = now + PAIR_INVITE_TTL_US
+        self.store.create_invite(_pair_code_hash(code), expires, created_utc_us=now)
+        payload = _pair_payload(code, base_url)
+        return {
+            "url": base_url,
+            "code": code,
+            "expires_utc_us": expires,
+            "ttl_seconds": 300,
+            "payload": payload,
+            "qr_svg": qr_svg(payload),
+        }
+
+    def accept_pairing(self, code, joiner_device_id, joiner_base_url):
+        """Accept and consume a short-lived invite from a peer; returns the narrow pair credential once."""
+
+        if not isinstance(code, str) or not (4 <= len(code) <= 16) or any(ch not in PAIR_CODE_ALPHABET for ch in code):
+            raise ValueError("invalid, expired or used pairing code")
+        if not isinstance(joiner_device_id, str) or len(joiner_device_id) > 64 or not joiner_device_id.startswith("dev_"):
+            raise ValueError("invalid peer device identifier")
+        joiner_base_url = validate_loopback_base_url(joiner_base_url)
+        if joiner_device_id == self.store.device_id:
+            raise ValueError("cannot pair a device with itself")
+        now = self._clock()
+        if not self.store.consume_invite(_pair_code_hash(code), now_us=now):
+            raise ValueError("invalid, expired or used pairing code")
+        pair_id = "pair_" + secrets.token_hex(8)
+        token = secrets.token_urlsafe(32)
+        label = "Paired device " + joiner_device_id[-4:]
+        self.store.add_pair(pair_id, joiner_device_id, joiner_base_url, token, label, created_utc_us=now)
+        return {
+            "pair_id": pair_id,
+            "pair_token": token,
+            "peer_device_id": self.store.device_id,
+            "peer_label": label,
+        }
+
+    def claim_invite(self, inviter_url, code, own_base_url):
+        """Claim a peer's invite over explicit loopback URL + short code, store pair, and attempt first sync."""
+
+        inviter_url = validate_loopback_base_url(inviter_url)
+        own_base_url = validate_loopback_base_url(own_base_url)
+        if not isinstance(code, str) or not (4 <= len(code) <= 16):
+            raise ValueError("pairing URL and short code are required")
+        body = json.dumps(
+            {"code": code.strip().upper(), "device_id": self.store.device_id, "base_url": own_base_url}
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            inviter_url + "/api/pair/claim",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                error_body = json.loads(exc.read().decode("utf-8"))
+                message = error_body.get("error", "pairing rejected")
+            except Exception:
+                message = "pairing rejected"
+            raise ValueError(message) from exc
+        except Exception as exc:
+            raise ValueError("inviting device is offline or unreachable") from exc
+        pair_id = data.get("pair_id")
+        token = data.get("pair_token")
+        peer_device_id = data.get("peer_device_id")
+        if not all(isinstance(value, str) and value for value in (pair_id, token, peer_device_id)):
+            raise ValueError("malformed pairing response")
+        label = "Paired device " + peer_device_id[-4:]
+        self.store.add_pair(pair_id, peer_device_id, inviter_url, token, label, created_utc_us=self._clock())
+        sync_result = self.sync_peer(pair_id)
+        return {"pair_id": pair_id, "sync": sync_result, "pairs": self._public_pairs()}
+
+    def sync_peer(self, pair_id=None):
+        """Exchange allowlisted local-device payloads with paired loopback peer(s); offline leaves local data intact."""
+
+        if pair_id is not None:
+            pair = self.store.get_pair(pair_id)
+            if pair is None:
+                raise KeyError("unknown pair")
+            pairs = [pair]
+        else:
+            pairs = self.store.list_pairs()
+        local_payload = self.store.local_sync_payload()
+        results = []
+        for pair in pairs:
+            request_id = secrets.token_hex(12)
+            timestamp = str(self._clock())
+            body = json.dumps(local_payload, separators=(",", ":")).encode("utf-8")
+            request = urllib.request.Request(
+                pair["peer_base_url"].rstrip("/") + "/api/sync/push",
+                data=body,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-WA-Pair-Id": pair["pair_id"],
+                    "X-WA-Pair-Token": pair["pair_token"],
+                    "X-WA-Request-Id": request_id,
+                    "X-WA-Timestamp": timestamp,
+                },
+            )
+            exported_count = len(local_payload["observations"]) + len(local_payload["live_runs"])
+            try:
+                with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
+                    reply = json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    status = "auth_rejected"
+                elif exc.code == 409:
+                    status = "replay_rejected"
+                elif exc.code == 400:
+                    status = "peer_rejected"
+                else:
+                    status = "peer_error"
+                self.store.update_pair_sync(pair["pair_id"], status, at=self._clock())
+                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": status, "error_code": status})
+                continue
+            except Exception:
+                self.store.update_pair_sync(pair["pair_id"], "offline", at=self._clock())
+                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": "offline", "error_code": "offline"})
+                continue
+            remote_payload = reply.get("payload") if isinstance(reply, dict) else None
+            if not isinstance(remote_payload, dict) or remote_payload.get("device_id") != pair["peer_device_id"]:
+                self.store.update_pair_sync(pair["pair_id"], "peer_mismatch", at=self._clock())
+                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": "peer_mismatch", "error_code": "peer_mismatch"})
+                continue
+            try:
+                imported = self.store.import_sync_payload(remote_payload)
+            except ValueError:
+                self.store.update_pair_sync(pair["pair_id"], "peer_rejected", at=self._clock())
+                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": "peer_rejected", "error_code": "peer_rejected"})
+                continue
+            imported_count = imported["observations_inserted"] + imported["live_runs_inserted"]
+            self.store.update_pair_sync(pair["pair_id"], "ok", imported=imported_count, exported=exported_count, at=self._clock())
+            results.append(
+                {
+                    "pair_id": pair["pair_id"],
+                    "peer_label": pair["peer_label"],
+                    "status": "ok",
+                    "imported": imported_count,
+                    "exported": exported_count,
+                    "details": imported,
+                }
+            )
+        return {"results": results, "pairs": self._public_pairs(), "paired_devices": self.store.device_summaries()}
+
+    def receive_sync_push(self, pair_id, pair_token, request_id, timestamp, payload):
+        """Authenticate an incoming peer push, reject replays, validate allowlist and return local payload."""
+
+        if not isinstance(pair_id, str) or not isinstance(pair_token, str):
+            raise PairAuthError("missing pairing credentials")
+        pair = self.store.get_pair(pair_id)
+        if pair is None or not hmac.compare_digest(str(pair_token), str(pair["pair_token"])):
+            raise PairAuthError("invalid pairing credentials")
+        if not isinstance(request_id, str) or len(request_id) < 16 or len(request_id) > 64 or any(ch not in "0123456789abcdef" for ch in request_id):
+            raise PairAuthError("invalid request identifier")
+        try:
+            timestamp_value = int(str(timestamp))
+        except (TypeError, ValueError) as exc:
+            raise PairAuthError("invalid request timestamp") from exc
+        now = self._clock()
+        if abs(now - timestamp_value) > 300_000_000:
+            raise PairAuthError("stale request timestamp")
+        if not self.store.remember_request(pair_id, request_id, now_us=now):
+            raise PairReplayError("replayed sync request")
+        if not isinstance(payload, dict) or payload.get("device_id") != pair["peer_device_id"]:
+            raise ValueError("sync device does not match paired peer")
+        imported = self.store.import_sync_payload(payload)
+        local_payload = self.store.local_sync_payload()
+        exported_count = len(local_payload["observations"]) + len(local_payload["live_runs"])
+        self.store.update_pair_sync(
+            pair_id,
+            "ok",
+            imported=imported["observations_inserted"] + imported["live_runs_inserted"],
+            exported=exported_count,
+            at=now,
+        )
+        return {
+            "device_id": self.store.device_id,
+            "imported": imported,
+            "payload": local_payload,
         }
 
     def export(self, fmt="json"):

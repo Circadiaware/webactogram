@@ -21,9 +21,17 @@ from .model import (
     validate_observed_offset,
 )
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 SOLE_USER_ATTESTATION = "sole_user_v1"
 LIVE_STATES = ("direct_input", "monitored_quiet", "unavailable")
+SYNC_OBSERVATION_FIELDS = (
+    "device_id", "source_id", "evidence_kind", "timestamp_utc_us",
+    "observed_offset_minutes", "cadence_seconds", "acquired_utc_us",
+)
+SYNC_LIVE_RUN_FIELDS = (
+    "device_id", "source_id", "state", "cadence_seconds", "window_seconds",
+    "observed_offset_minutes", "start_utc_us", "tick_count", "acquired_utc_us",
+)
 
 
 class AttestationRequired(ValueError):
@@ -144,6 +152,30 @@ class ActogramStore:
                     PRIMARY KEY (device_id, source_id, start_utc_us)
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS idx_live_runs_source_time ON live_runs(source_id, start_utc_us);
+                CREATE TABLE IF NOT EXISTS pairs (
+                    pair_id TEXT PRIMARY KEY,
+                    peer_device_id TEXT NOT NULL,
+                    peer_base_url TEXT NOT NULL,
+                    peer_label TEXT NOT NULL,
+                    pair_token TEXT NOT NULL,
+                    created_utc_us INTEGER NOT NULL,
+                    last_sync_utc_us INTEGER,
+                    last_sync_status TEXT,
+                    last_imported INTEGER NOT NULL DEFAULT 0,
+                    last_exported INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS invites (
+                    code_hash TEXT PRIMARY KEY,
+                    expires_utc_us INTEGER NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0,
+                    created_utc_us INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS seen_requests (
+                    pair_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    seen_utc_us INTEGER NOT NULL,
+                    PRIMARY KEY (pair_id, request_id)
+                );
                 CREATE TRIGGER IF NOT EXISTS observations_no_update
                 BEFORE UPDATE ON observations
                 BEGIN
@@ -256,11 +288,10 @@ class ActogramStore:
                        COUNT(o.timestamp_utc_us) AS observation_count
                 FROM sources s
                 LEFT JOIN observations o
-                  ON o.source_id = s.source_id AND o.device_id = ?
+                  ON o.source_id = s.source_id
                 GROUP BY s.source_id
                 ORDER BY s.label COLLATE NOCASE, s.source_id
-                """,
-                (self.device_id,),
+                """
             ).fetchall()
             return [dict(row) for row in rows]
 
@@ -517,6 +548,234 @@ class ActogramStore:
         ticks.sort(key=lambda item: (item["timestamp_utc_us"], item["source_id"]))
         return ticks
 
+    # ---------- Local-first pairing and sync persistence ----------
+    def create_invite(self, code_hash, expires_utc_us, created_utc_us=None):
+        at = now_utc_us() if created_utc_us is None else created_utc_us
+        with self._open() as conn:
+            conn.execute("DELETE FROM invites WHERE expires_utc_us < ?", (at - 86400_000_000,))
+            conn.execute(
+                "INSERT INTO invites(code_hash, expires_utc_us, used, created_utc_us) VALUES(?, ?, 0, ?)",
+                (code_hash, expires_utc_us, at),
+            )
+
+    def consume_invite(self, code_hash, now_us=None):
+        at = now_utc_us() if now_us is None else now_us
+        with self._open() as conn:
+            cursor = conn.execute(
+                "UPDATE invites SET used=1 WHERE code_hash=? AND used=0 AND expires_utc_us >= ?",
+                (code_hash, at),
+            )
+            return cursor.rowcount == 1
+
+    def add_pair(self, pair_id, peer_device_id, peer_base_url, pair_token, peer_label, created_utc_us=None):
+        at = now_utc_us() if created_utc_us is None else created_utc_us
+        with self._open() as conn:
+            conn.execute(
+                """
+                INSERT INTO pairs(pair_id, peer_device_id, peer_base_url, peer_label, pair_token, created_utc_us)
+                VALUES(?, ?, ?, ?, ?, ?)
+                ON CONFLICT(pair_id) DO UPDATE SET
+                    peer_device_id=excluded.peer_device_id,
+                    peer_base_url=excluded.peer_base_url,
+                    peer_label=excluded.peer_label,
+                    pair_token=excluded.pair_token
+                """,
+                (pair_id, peer_device_id, peer_base_url, peer_label, pair_token, at),
+            )
+
+    def get_pair(self, pair_id):
+        with self._open() as conn:
+            row = conn.execute("SELECT * FROM pairs WHERE pair_id=?", (pair_id,)).fetchone()
+            return None if row is None else dict(row)
+
+    def list_pairs(self):
+        with self._open() as conn:
+            return [dict(row) for row in conn.execute("SELECT * FROM pairs ORDER BY created_utc_us")]
+
+    def update_pair_sync(self, pair_id, status, imported=0, exported=0, at=None):
+        at = now_utc_us() if at is None else at
+        with self._open() as conn:
+            conn.execute(
+                "UPDATE pairs SET last_sync_utc_us=?, last_sync_status=?, last_imported=?, last_exported=? WHERE pair_id=?",
+                (at, status, imported, exported, pair_id),
+            )
+
+    def remember_request(self, pair_id, request_id, now_us=None, retention_us=7_200_000_000):
+        at = now_utc_us() if now_us is None else now_us
+        with self._open() as conn:
+            conn.execute("DELETE FROM seen_requests WHERE seen_utc_us < ?", (at - retention_us,))
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO seen_requests(pair_id, request_id, seen_utc_us) VALUES(?, ?, ?)",
+                (pair_id, request_id, at),
+            )
+            return cursor.rowcount == 1
+
+    def local_sync_payload(self):
+        """Allowlisted local-device payload only; never includes remote rows, tokens or paths."""
+
+        device = self.device_id
+        with self._open() as conn:
+            observations = [
+                {name: row[name] for name in SYNC_OBSERVATION_FIELDS}
+                for row in conn.execute(
+                    "SELECT " + ", ".join(SYNC_OBSERVATION_FIELDS) + " FROM observations WHERE device_id=? ORDER BY timestamp_utc_us, source_id",
+                    (device,),
+                )
+            ]
+            live_runs = [
+                {name: row[name] for name in SYNC_LIVE_RUN_FIELDS}
+                for row in conn.execute(
+                    "SELECT " + ", ".join(SYNC_LIVE_RUN_FIELDS) + " FROM live_runs WHERE device_id=? ORDER BY start_utc_us, source_id",
+                    (device,),
+                )
+            ]
+        return {"device_id": device, "observations": observations, "live_runs": live_runs}
+
+    @staticmethod
+    def _validate_sync_payload(payload):
+        if not isinstance(payload, dict):
+            raise ValueError("sync payload must be an object")
+        if set(payload) - {"device_id", "observations", "live_runs"}:
+            raise ValueError("sync payload contains non-allowlisted fields")
+        device_id = payload.get("device_id")
+        if not isinstance(device_id, str) or len(device_id) > 64 or not device_id.startswith("dev_"):
+            raise ValueError("invalid sync device identifier")
+        observations = payload.get("observations", [])
+        live_runs = payload.get("live_runs", [])
+        if not isinstance(observations, list) or not isinstance(live_runs, list):
+            raise ValueError("sync collections must be lists")
+        if len(observations) > 200_000 or len(live_runs) > 50_000:
+            raise ValueError("sync payload too large")
+        now = now_utc_us()
+        for item in observations:
+            if not isinstance(item, dict) or set(item) != set(SYNC_OBSERVATION_FIELDS):
+                raise ValueError("observation fields are not allowlisted")
+            if item["device_id"] != device_id:
+                raise ValueError("observation device mismatch")
+            if not isinstance(item["source_id"], str) or not item["source_id"] or len(item["source_id"]) > 128:
+                raise ValueError("invalid source identifier")
+            if item["evidence_kind"] not in ("indirect_history", "direct_input"):
+                raise ValueError("invalid evidence kind")
+            if not is_valid_timestamp_utc_us(item["timestamp_utc_us"], now):
+                raise ValueError("invalid observation timestamp")
+            validate_observed_offset(item["observed_offset_minutes"])
+            if item["cadence_seconds"] is not None and (
+                isinstance(item["cadence_seconds"], bool) or not isinstance(item["cadence_seconds"], int) or not (1 <= item["cadence_seconds"] <= 3600)
+            ):
+                raise ValueError("invalid cadence")
+            if isinstance(item["acquired_utc_us"], bool) or not isinstance(item["acquired_utc_us"], int) or item["acquired_utc_us"] <= 0:
+                raise ValueError("invalid acquisition time")
+        for run in live_runs:
+            if not isinstance(run, dict) or set(run) != set(SYNC_LIVE_RUN_FIELDS):
+                raise ValueError("live run fields are not allowlisted")
+            if run["device_id"] != device_id:
+                raise ValueError("live run device mismatch")
+            if not isinstance(run["source_id"], str) or not run["source_id"] or len(run["source_id"]) > 128:
+                raise ValueError("invalid source identifier")
+            if run["state"] not in LIVE_STATES:
+                raise ValueError("invalid live state")
+            for key in ("cadence_seconds", "window_seconds"):
+                value = run[key]
+                if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= 3600):
+                    raise ValueError("invalid live cadence/window")
+            validate_observed_offset(run["observed_offset_minutes"])
+            if not is_valid_timestamp_utc_us(run["start_utc_us"], now):
+                raise ValueError("invalid live run start")
+            if isinstance(run["tick_count"], bool) or not isinstance(run["tick_count"], int) or not (1 <= run["tick_count"] <= 1_000_000):
+                raise ValueError("invalid live tick count")
+            if isinstance(run["acquired_utc_us"], bool) or not isinstance(run["acquired_utc_us"], int) or run["acquired_utc_us"] <= 0:
+                raise ValueError("invalid live acquisition time")
+        return device_id, observations, live_runs
+
+    def import_sync_payload(self, payload):
+        """Validate and idempotently import remote allowlisted observations/live runs, preserving device provenance."""
+
+        device_id, observations, live_runs = self._validate_sync_payload(payload)
+        inserted_obs = 0
+        duplicate_obs = 0
+        inserted_live = 0
+        duplicate_live = 0
+        with self._open() as conn:
+            for item in observations:
+                cursor = conn.execute(
+                    "INSERT OR IGNORE INTO observations(device_id, source_id, evidence_kind, timestamp_utc_us, observed_offset_minutes, cadence_seconds, acquired_utc_us) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    tuple(item[name] for name in SYNC_OBSERVATION_FIELDS),
+                )
+                if cursor.rowcount == 1:
+                    inserted_obs += 1
+                else:
+                    duplicate_obs += 1
+            for run in live_runs:
+                cursor = conn.execute(
+                    "INSERT OR IGNORE INTO live_runs(device_id, source_id, state, cadence_seconds, window_seconds, observed_offset_minutes, start_utc_us, tick_count, acquired_utc_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    tuple(run[name] for name in SYNC_LIVE_RUN_FIELDS),
+                )
+                if cursor.rowcount == 1:
+                    inserted_live += 1
+                else:
+                    duplicate_live += 1
+        return {
+            "device_id": device_id,
+            "observations_inserted": inserted_obs,
+            "observations_duplicates": duplicate_obs,
+            "live_runs_inserted": inserted_live,
+            "live_runs_duplicates": duplicate_live,
+        }
+
+    def device_summaries(self):
+        """Per-device provenance counts across observations and live runs (including paired devices)."""
+
+        with self._open() as conn:
+            obs = {
+                row["device_id"]: {
+                    "observation_count": row["observation_count"],
+                    "first_observation_utc_us": row["first_observation_utc_us"],
+                    "last_observation_utc_us": row["last_observation_utc_us"],
+                }
+                for row in conn.execute(
+                    "SELECT device_id, COUNT(*) AS observation_count, MIN(timestamp_utc_us) AS first_observation_utc_us, MAX(timestamp_utc_us) AS last_observation_utc_us FROM observations GROUP BY device_id"
+                )
+            }
+            live = {
+                row["device_id"]: row["tick_count"]
+                for row in conn.execute("SELECT device_id, SUM(tick_count) AS tick_count FROM live_runs GROUP BY device_id")
+            }
+        devices = set(obs) | set(live)
+        result = []
+        for device_id in sorted(devices):
+            item = obs.get(device_id, {"observation_count": 0, "first_observation_utc_us": None, "last_observation_utc_us": None})
+            item["device_id"] = device_id
+            item["live_tick_count"] = live.get(device_id, 0)
+            item["local"] = device_id == self.device_id
+            result.append(item)
+        return result
+
+    def extra_synced_sources(self):
+        """Return synced source ids not registered as local sources so views and exports keep provenance."""
+
+        with self._open() as conn:
+            known = {row["source_id"] for row in conn.execute("SELECT source_id FROM sources")}
+            obs_rows = conn.execute(
+                "SELECT source_id, evidence_kind, device_id, COUNT(*) AS count FROM observations GROUP BY source_id, evidence_kind, device_id"
+            ).fetchall()
+            live_rows = conn.execute(
+                "SELECT source_id, device_id, SUM(tick_count) AS count FROM live_runs GROUP BY source_id, device_id"
+            ).fetchall()
+        summaries = {}
+        for row in obs_rows:
+            if row["source_id"] in known:
+                continue
+            entry = summaries.setdefault(row["source_id"], {"source_id": row["source_id"], "evidence_kind": row["evidence_kind"], "count": 0, "devices": []})
+            entry["count"] += row["count"]
+            entry["devices"].append(row["device_id"])
+        for row in live_rows:
+            if row["source_id"] in known:
+                continue
+            entry = summaries.setdefault(row["source_id"], {"source_id": row["source_id"], "evidence_kind": "direct_input", "count": 0, "devices": []})
+            entry["count"] += row["count"]
+            entry["devices"].append(row["device_id"])
+        return list(summaries.values())
+
     def read_observations(self, start_utc_us=None, end_utc_us=None, columns=None):
         """Read observations in chronological order, optionally bounded for display views."""
 
@@ -546,9 +805,7 @@ class ActogramStore:
                        MAX(timestamp_utc_us) AS last_observation_utc_us,
                        COUNT(DISTINCT source_id) AS source_count
                 FROM observations
-                WHERE device_id = ?
-                """,
-                (self.device_id,),
+                """
             ).fetchone()
             return dict(row)
 

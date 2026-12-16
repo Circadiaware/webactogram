@@ -37,6 +37,9 @@
     liveTape: null,
     livePolling: false,
     liveTimer: null,
+    syncTimer: null,
+    syncing: false,
+    invite: null,
     setup: { choice: null, selected: new Set() }
   };
 
@@ -158,6 +161,7 @@
       state.liveTape = tape;
       renderAll();
       updateLiveTimer();
+      updateSyncTimer();
     });
   }
 
@@ -171,6 +175,27 @@
       clearInterval(state.liveTimer);
       state.liveTimer = null;
     }
+  }
+
+  function updateSyncTimer() {
+    var hasPairs = state.api && state.api.pairs && state.api.pairs.length > 0;
+    if (hasPairs && !state.syncTimer) {
+      state.syncTimer = setInterval(syncAllSilent, 15000);
+    } else if (!hasPairs && state.syncTimer) {
+      clearInterval(state.syncTimer);
+      state.syncTimer = null;
+    }
+  }
+
+  function syncAllSilent() {
+    if (state.syncing || !state.api || !state.api.pairs || !state.api.pairs.length) return;
+    state.syncing = true;
+    api('/api/sync/now', { method: 'POST', body: '{}' }).then(function (result) {
+      var imported = (result.results || []).reduce(function (n, r) { return n + (r.imported || 0); }, 0);
+      var statusChanged = (result.results || []).some(function (r) { return r.status !== 'ok'; });
+      if (imported > 0) return loadState().then(loadView);
+      if (statusChanged) return loadState().then(function () { renderAll(); updateSyncTimer(); });
+    }).catch(function () {}).then(function () { state.syncing = false; });
   }
 
   function tickLive() {
@@ -211,6 +236,10 @@
       '<span class="status-pill ' + (enabled ? '' : 'off') + '"><span class="dot"></span>' + enabled + ' source' + (enabled === 1 ? '' : 's') + ' enabled</span>',
       '<span class="status-pill off"><span class="dot"></span>Display clock ' + esc(offsetLabelFromMinutes(state.offset)) + '</span>'
     ];
+    if (state.api.pairs && state.api.pairs.length) {
+      var pairCount = state.api.pairs.length;
+      pills.push('<span class="status-pill"><span class="dot"></span>' + pairCount + ' paired device' + (pairCount === 1 ? '' : 's') + '</span>');
+    }
     els['topbar-status'].innerHTML = pills.join('');
   }
 
@@ -532,16 +561,44 @@
       '<button type="button" class="choice-card" data-setup-choice="shared" aria-pressed="' + (shared ? 'true' : 'false') + '"><strong><span class="radio"></span>Shared or family device</strong><span>More than one person uses this device or profile; activity cannot be attributed to one person.</span></button></div>' +
       (shared ? '<div class="setup-refusal"><strong>Collection refused for shared or family devices.</strong> Pooling their activity under one person would fabricate attribution and violate the privacy boundary. No source will be enabled from this choice.</div>' : '') +
       (sole ? '<h3 class="setup-h2">Choose sources to enable</h3><p class="setup-p">Each selected source uses a narrow read-only timestamp query or timestamp-only recency probe. No URL, title, page text, application identity, key value or cursor position is selected, stored, logged or exported.</p><div class="setup-source-list">' + sourceRows + '</div>' +
-        '<div class="setup-capability"><h4>Included in this build</h4><p>Retrospective browser history formats on Windows, macOS and Linux (Chromium-family profiles, Firefox and Safari) plus timestamp-only live sampling with explicit poll cadence/window and sampling tape. Windows uses GetLastInputInfo recency without hooks or key content; Linux reports real unavailability when the session has no portable input-recency API; the macOS ioreg HIDIdleTime fallback is capability-qualified and unverified on a real Mac. Direct input, monitored quiet, unavailable and indirect history remain distinct states, and views or exports never delete stored history.</p></div>' +
-        '<div class="setup-capability"><h4>Not included yet &mdash; shown honestly, not simulated</h4><p>Pairing/sync, mobile editions, Android Usage Access and iOS report-extension adapters, a background autostart service, the participant build split and research/screening layers are later milestones. Live samples run only while enabled, configured and this page or the foreground collector is running; closed or OS-suspended periods stay gaps. No placeholder input generator, fake QR code or inert short code is shipped.</p></div>' : '') +
+        '<div class="setup-capability"><h4>Included in this build</h4><p>Retrospective browser history formats on Windows, macOS and Linux (Chromium-family profiles, Firefox and Safari) plus timestamp-only live sampling with explicit poll cadence/window and sampling tape. Windows uses GetLastInputInfo recency without hooks or key content; Linux reports real unavailability when the session has no portable input-recency API; the macOS ioreg HIDIdleTime fallback is capability-qualified and unverified on a real Mac. Direct input, monitored quiet, unavailable and indirect history remain distinct states, and views or exports never delete stored history. Explicit loopback pairing and local-first sync use a locally generated QR, loopback URL and short-lived single-use code; unpaired or replayed requests are rejected.</p></div>' +
+        '<div class="setup-capability"><h4>Not included yet &mdash; shown honestly, not simulated</h4><p>LAN/TLS peer transport, mobile editions, Android Usage Access and iOS report-extension adapters, a foreground-launched background service option, and optional personal-only research/screening layers are later milestones. Live samples run only while enabled, configured and this page or the foreground collector is running; closed or OS-suspended periods stay gaps. No placeholder input generator, fake QR code or inert short code is shipped.</p></div>' : '') +
       '</div><div class="modal-foot"><div class="note">WebActogram is not a medical device and does not diagnose, score or validate sleep. Missing browser periods and live sampling gaps are unavailable, not quiet.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button type="button" class="btn accent" id="setup-submit"' + (canSubmit ? '' : ' disabled') + '>Enable selected sources</button></div></div></div>';
   }
 
   function renderInvite() {
-    els['invite-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Pairing &middot; planned capability</div><h2 class="modal-title">Invite device</h2><p class="modal-sub">Pairing and multi-device reconciliation are not included in this build. No QR code, short code or sharing endpoint is generated here.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close pairing">&times;</button></div>' +
-      '<div class="modal-body"><div class="pair-grid"><div class="pair-col host"><div class="pair-col-kicker"><span class="step-no">Current build</span><span class="chip ghost">Offline local only</span></div><h3>What works now</h3><p>This page reads only from its own loopback server and local SQLite store. Nothing leaves the device. You can inspect, refresh and export all stored timestamps locally.</p></div>' +
-      '<div class="pair-col peer"><div class="pair-col-kicker"><span class="step-no">Later increment</span><span class="chip ochre">Not yet implemented</span></div><h3>Planned explicit opt-in pairing</h3><p>QR and URL plus short code invitations from either direction, safe concurrent sync, offline deduplication and per-device provenance are queued after the store/adapter contract and isolated two-instance tests exist. This build intentionally shows no inert pairing controls.</p></div></div></div>' +
-      '<div class="modal-foot"><div class="note">Consent to pair will be explicit opt-in to ongoing reconciliation; both editions keep local access and the graph.</div><div class="right"><button type="button" class="btn primary" data-close-dialog>Close</button></div></div></div>';
+    var pairs = (state.api && state.api.pairs) || [];
+    var devices = (state.api && state.api.paired_devices) || [];
+    var pairing = (state.api && state.api.pairing) || { loopback_only: true, lan_exposure: false, transport_security: 'loopback HTTP only; no LAN or TLS exposure in this build' };
+    var pairRows = pairs.length ? pairs.map(function (pair) {
+      var last = pair.last_sync_utc_us ? new Date(Math.floor(pair.last_sync_utc_us / 1000)).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'never';
+      return '<div class="device-row"><span class="device-dot coral"></span><div><div class="device-name">' + esc(pair.peer_label) + '<small>' + esc(pair.peer_device_id) + '</small></div>' +
+        '<div class="device-sub">Pair ' + esc(pair.pair_id) + ' &middot; sync status: <b>' + esc(pair.last_sync_status || 'not synced yet') + '</b> &middot; last sync ' + esc(last) + ' &middot; imported ' + esc(pair.last_imported) + ' &middot; exported ' + esc(pair.last_exported) + '<br>Peer URL ' + esc(pair.peer_base_url) + '</div></div>' +
+        '<div class="device-actions"><button type="button" class="btn accent small" data-sync-now="' + esc(pair.pair_id) + '">Sync now</button></div></div>';
+    }).join('') : '<p class="panel-note">No paired devices yet. Create an invite here, then enter its URL and short code on the other WebActogram instance (or show the QR). Pairing works in either direction.</p>';
+    var deviceRows = devices.map(function (dev) {
+      return '<span class="chip ghost">' + esc(dev.device_id) + (dev.local ? ' (this device)' : ' (paired)') + ' &middot; ' + esc(dev.observation_count || 0) + ' timestamps &middot; ' + esc(dev.live_tick_count || 0) + ' live ticks</span>';
+    }).join(' ');
+    var invite = state.invite;
+    var inviteHtml = invite ? (
+      '<div class="pair-host-top"><div><div class="qr-box">' + invite.qr_svg + '</div><div class="qr-caption">Local QR &middot; offline generated</div></div>' +
+      '<div class="invite-facts"><div class="fact-line"><span class="k">Manual URL</span><span class="v"><strong>' + esc(invite.url) + '</strong></span></div>' +
+      '<div class="fact-line"><span class="k">Short code &middot; single use &middot; expires in 5 minutes</span><span class="v"><strong>' + esc(invite.code) + '</strong></span></div>' +
+      '<div class="fact-line"><span class="k">QR payload</span><span class="v">' + esc(invite.payload) + '</span></div></div></div>' +
+      '<ol class="invite-steps"><li><span class="num">1</span><span>On the other instance open <b>Invite device</b> and enter this URL and short code in the join form, or use the QR when a supported scanner is available.</span></li><li><span class="num">2</span><span>Only loopback peers on this machine are accepted in this build; LAN exposure and TLS are not enabled. The code is single-use, short-lived and stored hashed here.</span></li></ol>'
+    ) : '<p class="panel-note">No active invite. Creating one is an explicit pairing action; it shows a locally generated QR, manual loopback URL and short-lived single-use code. No external service is contacted.</p>';
+    els['invite-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Explicit opt-in pairing &middot; loopback sync</div><h2 class="modal-title">Invite device</h2><p class="modal-sub">Pair this device with another local WebActogram instance. Pairing is explicit and reversible by local data control; the transport in this build is loopback HTTP only, with no LAN exposure, TLS, external service or internet dependency.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close pairing">&times;</button></div>' +
+      '<div class="modal-body"><p class="panel-note pair-note">This device: <strong>' + esc(state.api.device_id) + '</strong> &middot; ' + esc(pairing.transport_security) + '</p>' +
+      (deviceRows ? '<div class="export-fields">' + deviceRows + '</div>' : '') +
+      '<div class="pair-grid"><div class="pair-col host"><div class="pair-col-kicker"><span class="step-no">Host / either direction</span><span class="chip teal">Local QR + URL + code</span></div><h3>Invite a device</h3>' +
+      '<button type="button" class="btn accent small" id="pair-create">Create local invite</button>' + inviteHtml + '</div>' +
+      '<div class="pair-col peer"><div class="pair-col-kicker"><span class="step-no">Join an invite</span><span class="chip ghost">Manual URL + short code</span></div><h3>Pair and sync now</h3>' +
+      '<label class="tool-label" for="pair-url">Inviter loopback URL</label><input class="date-input pair-input" id="pair-url" type="text" placeholder="http://127.0.0.1:PORT" autocomplete="off">' +
+      '<label class="tool-label" for="pair-code">Short code</label><input class="date-input pair-input" id="pair-code" type="text" placeholder="8-character code" autocomplete="off">' +
+      '<div class="live-controls"><button type="button" class="btn primary small" id="pair-join">Pair and sync</button><span class="chip ghost">Explicit action required</span></div>' +
+      '<p class="source-capability">Only allowlisted timestamps, live sampling runs, cadence, observed offsets and pseudonymous device provenance are exchanged. Unpaired, malformed, stale and replayed requests are rejected. Same-bin events from different devices are shown with per-device provenance, never labeled simultaneous.</p></div></div>' +
+      '<h3 class="setup-h2 pair-devices-title">Paired devices</h3><div class="device-list">' + pairRows + '</div></div>' +
+      '<div class="modal-foot"><div class="note">Local data remains usable offline and is never deleted by pairing or a failed sync; an offline peer is retried on reconnect and deduplicated idempotently.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Close</button></div></div></div>';
   }
 
   function renderExport() {
@@ -551,7 +608,8 @@
       '<div class="modal-body"><p class="panel-note">Stored observations: <strong>' + esc(h.observation_count) + '</strong>. Observations in the current view: <strong>' + esc(state.view ? state.view.view_observation_count : 0) + '</strong>. Exported record count: <strong>' + esc(h.observation_count) + '</strong> (full store).</p>' +
       '<div class="export-fields">' + fields.map(function (f) { return '<span class="field-chip">' + esc(f) + '</span>'; }).join('') + '</div>' +
       '<p class="panel-note">Missing observed offsets are exported as null (empty in CSV), never filled from the display clock. Timestamps are UTC; provenance identifies the pseudonymous local device and logical source. JSON also includes lossless live sampling runs and cadence/window configuration; CSV lists the stored browser observation rows.</p>' +
-      '<div class="export-actions"><button type="button" class="btn accent" id="download-json">Download JSON</button><button type="button" class="btn primary" id="download-csv">Download CSV</button></div></div>' +
+      '<p class="panel-note">Graph exports show the current derived view (range, bin size, 24/48 h, visible sources) and never alter stored observations. SVG is standalone with no scripts, links or external references.</p>' +
+      '<div class="export-actions"><button type="button" class="btn ghost" id="download-svg">Download SVG graph</button><button type="button" class="btn ghost" id="download-png">Download PNG graph</button><button type="button" class="btn accent" id="download-json">Download JSON</button><button type="button" class="btn primary" id="download-csv">Download CSV</button></div></div>' +
       '<div class="modal-foot"><div class="note">Exports are generated locally and never uploaded or shared automatically.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Close</button></div></div></div>';
   }
 
@@ -572,6 +630,137 @@
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       toast('Exported all ' + state.api.history.observation_count + ' stored observations as ' + fmt.toUpperCase() + '.');
     }).catch(function (err) { toast(err.message); });
+  }
+
+  function xmlEscape(value) {
+    return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function buildActogramSvg() {
+    var view = state.view;
+    if (!view) throw new Error('No actogram view is loaded');
+    var bin = view.bin_minutes;
+    var binsPerDay = view.bins_per_day;
+    var doublePlot = state.doublePlot;
+    var cols = binsPerDay * (doublePlot ? 2 : 1);
+    var vis = visibleSources();
+    var colors = ['#0C6B63', '#CE522B', '#9A6A12', '#5E6A6D', '#6D5A8E', '#2F6C8E'];
+    var cellW = 10;
+    var cellH = 18;
+    var labelW = 92;
+    var top = 74;
+    var rowH = cellH + 2;
+    var chartW = cols * cellW;
+    var width = labelW + chartW + 24;
+    var height = top + view.days.length * rowH + 54;
+    var parts = [];
+    parts.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="WebActogram digital actogram graph">');
+    parts.push('<defs><pattern id="waHatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#D8D4C8"/><line x1="0" y1="0" x2="0" y2="4" stroke="#666E69" stroke-width="1"/></pattern></defs>');
+    parts.push('<rect width="' + width + '" height="' + height + '" fill="#F7F3EA"/>');
+    parts.push('<text x="16" y="26" font-family="Georgia, serif" font-size="20" font-weight="700" fill="#13201D">WebActogram digital actogram</text>');
+    parts.push('<text x="16" y="45" font-family="Consolas, monospace" font-size="10" fill="#33433F">' + xmlEscape(view.range.start + ' to ' + view.range.end + ' / ' + view.display_clock_label + ' / ' + bin + '-min bins / ' + (doublePlot ? '48-h double plot' : '24-h plot')) + '</text>');
+    var legendX = 16;
+    parts.push('<rect x="' + legendX + '" y="54" width="14" height="10" fill="#0C6B63"/><text x="' + (legendX + 18) + '" y="63" font-family="Consolas, monospace" font-size="9" fill="#33433F">Direct input</text>');
+    legendX += 86;
+    parts.push('<rect x="' + legendX + '" y="54" width="14" height="10" fill="#E8E3D6" stroke="#CFC8B8"/><text x="' + (legendX + 18) + '" y="63" font-family="Consolas, monospace" font-size="9" fill="#33433F">Monitored quiet</text>');
+    legendX += 104;
+    parts.push('<rect x="' + legendX + '" y="54" width="14" height="10" fill="url(#waHatch)"/><text x="' + (legendX + 18) + '" y="63" font-family="Consolas, monospace" font-size="9" fill="#33433F">Unavailable / gap</text>');
+    legendX += 112;
+    parts.push('<rect x="' + legendX + '" y="54" width="14" height="10" fill="#F3EDDF" stroke="#9A6A12" stroke-dasharray="2 2"/><circle cx="' + (legendX + 7) + '" cy="59" r="2.5" fill="none" stroke="#9A6A12"/><text x="' + (legendX + 18) + '" y="63" font-family="Consolas, monospace" font-size="9" fill="#33433F">Indirect history</text>');
+    var rulerLabels = doublePlot ? ['00', '06', '12', '18', '24', '30', '36', '42'] : ['00', '03', '06', '09', '12', '15', '18', '21'];
+    rulerLabels.forEach(function (lb, i) {
+      var x = labelW + Math.round(chartW * i / rulerLabels.length);
+      parts.push('<text x="' + x + '" y="' + (top - 6) + '" font-family="Consolas, monospace" font-size="8" fill="#5F6D67">' + lb + 'h</text>');
+    });
+    view.days.forEach(function (day, dayIdx) {
+      var y = top + dayIdx * rowH;
+      var dp = dateInfo(day.date);
+      parts.push('<text x="8" y="' + (y + 12) + '" font-family="Consolas, monospace" font-size="9" fill="#33433F">' + xmlEscape(dp.dow + ' ' + dp.dd + ' ' + dp.mon) + '</text>');
+      for (var col = 0; col < cols; col++) {
+        var half = col >= binsPerDay ? 1 : 0;
+        var localBin = col % binsPerDay;
+        var actualIdx = dayIdx + half;
+        if (actualIdx >= view.days.length) continue;
+        var actualDay = view.days[actualIdx];
+        var x = labelW + col * cellW;
+        if (!vis.length) {
+          parts.push('<rect x="' + x + '" y="' + y + '" width="' + (cellW - 1) + '" height="' + (cellH - 1) + '" fill="url(#waHatch)"/>');
+          continue;
+        }
+        var laneH = Math.max(3, Math.floor((cellH - vis.length + 1) / vis.length));
+        vis.forEach(function (s, laneIdx) {
+          var info = laneStateFor(actualDay, s.source_id, localBin);
+          var ly = y + laneIdx * laneH;
+          var lw = cellW - 2;
+          var lh = Math.max(2, laneH - 1);
+          var color = colors[sourceRole(s.source_id) % colors.length];
+          if (info.state === 'proxy') {
+            parts.push('<rect x="' + x + '" y="' + ly + '" width="' + lw + '" height="' + lh + '" fill="#F3EDDF" stroke="#CFC8B8" stroke-width="0.5"/>');
+            parts.push('<circle cx="' + (x + lw / 2) + '" cy="' + (ly + lh / 2) + '" r="' + Math.max(1.2, lh / 3) + '" fill="none" stroke="' + color + '" stroke-width="1"/>');
+          } else if (info.state === 'input') {
+            parts.push('<rect x="' + x + '" y="' + ly + '" width="' + lw + '" height="' + lh + '" fill="' + color + '"/>');
+            parts.push('<line x1="' + (x + lw * 0.3) + '" y1="' + (ly + lh / 2) + '" x2="' + (x + lw * 0.7) + '" y2="' + (ly + lh / 2) + '" stroke="#FFFFFF" stroke-width="1"/>');
+          } else if (info.state === 'quiet') {
+            parts.push('<rect x="' + x + '" y="' + ly + '" width="' + lw + '" height="' + lh + '" fill="#E8E3D6" stroke="#CFC8B8" stroke-width="0.5"/>');
+            parts.push('<circle cx="' + (x + lw / 2) + '" cy="' + (ly + lh / 2) + '" r="0.8" fill="#5F6D67"/>');
+          } else {
+            parts.push('<rect x="' + x + '" y="' + ly + '" width="' + lw + '" height="' + lh + '" fill="url(#waHatch)" stroke="#CFC8B8" stroke-width="0.4"/>');
+          }
+        });
+      }
+    });
+    parts.push('<text x="16" y="' + (height - 18) + '" font-family="Consolas, monospace" font-size="9" fill="#5F6D67">' + xmlEscape('Derived display view; stored observations are unchanged. Missing periods and gaps are unavailable, never quiet.') + '</text>');
+    parts.push('</svg>');
+    return parts.join('');
+  }
+
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function actogramFilename(ext) {
+    return 'webactogram-actogram-' + state.view.range.start + '_' + state.view.range.end + '.' + ext;
+  }
+
+  function downloadSvgGraph() {
+    try {
+      var svg = buildActogramSvg();
+      downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), actogramFilename('svg'));
+      toast('Downloaded SVG graph of the current view (stored observations unchanged).');
+    } catch (err) { toast(err.message); }
+  }
+
+  function downloadPngGraph() {
+    try {
+      var svg = buildActogramSvg();
+      var widthMatch = svg.match(/width="(\d+)"/);
+      var heightMatch = svg.match(/height="(\d+)"/);
+      var width = widthMatch ? Number(widthMatch[1]) : 1200;
+      var height = heightMatch ? Number(heightMatch[1]) : 800;
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = width * 2;
+        canvas.height = height * 2;
+        var ctx = canvas.getContext('2d');
+        ctx.scale(2, 2);
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(function (blob) {
+          if (!blob) { toast('PNG graph export failed.'); return; }
+          downloadBlob(blob, actogramFilename('png'));
+          toast('Downloaded PNG graph of the current view (stored observations unchanged).');
+        }, 'image/png');
+      };
+      img.onerror = function () { toast('PNG graph rendering failed.'); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    } catch (err) { toast(err.message); }
   }
 
   function doRefresh() {
@@ -677,6 +866,36 @@
         renderAll();
         return;
       }
+      if (target.id === 'pair-create') {
+        api('/api/pair/invite', { method: 'POST', body: '{}' })
+          .then(function (invite) { state.invite = invite; renderInvite(); toast('Local invite created; code is single-use and expires in 5 minutes. It is not logged.'); })
+          .catch(function (err) { toast(err.message); });
+        return;
+      }
+      if (target.id === 'pair-join') {
+        var inviterUrl = (document.getElementById('pair-url') || {}).value || '';
+        var inviteCode = (document.getElementById('pair-code') || {}).value || '';
+        api('/api/pair/join', { method: 'POST', body: JSON.stringify({ inviter_url: inviterUrl.trim(), code: inviteCode.trim() }) })
+          .then(function (result) {
+            state.invite = null;
+            var sync = result.sync && result.sync.results && result.sync.results[0];
+            toast('Pairing complete' + (sync ? ': sync ' + sync.status + ', imported ' + (sync.imported || 0) : '') + '.');
+            return reloadAll().then(function () { if (els['invite-dialog'].open) renderInvite(); });
+          })
+          .catch(function (err) { toast(err.message); });
+        return;
+      }
+      if (target.hasAttribute('data-sync-now')) {
+        var pairId = target.getAttribute('data-sync-now');
+        api('/api/sync/now', { method: 'POST', body: JSON.stringify({ pair_id: pairId }) })
+          .then(function (result) {
+            var item = (result.results || [])[0];
+            toast(item ? ('Sync with ' + item.peer_label + ': ' + item.status + (item.status === 'ok' ? ', imported ' + (item.imported || 0) : '') + '.') : 'No paired device to sync.');
+            return reloadAll().then(function () { if (els['invite-dialog'].open) renderInvite(); });
+          })
+          .catch(function (err) { toast(err.message); });
+        return;
+      }
       if (target.hasAttribute('data-live-config')) {
         var liveId = target.getAttribute('data-live-config');
         var selectEl = document.getElementById('live-cad-' + liveId);
@@ -706,6 +925,8 @@
           .catch(function (err) { toast(err.message); });
         return;
       }
+      if (target.id === 'download-svg') { downloadSvgGraph(); return; }
+      if (target.id === 'download-png') { downloadPngGraph(); return; }
       if (target.id === 'download-json') { downloadExport('json'); return; }
       if (target.id === 'download-csv') { downloadExport('csv'); return; }
       var cell = target.closest('.cell[data-key]');

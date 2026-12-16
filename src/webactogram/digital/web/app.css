@@ -5,6 +5,10 @@
 .poll.gap{background:repeating-linear-gradient(45deg,rgba(19,32,29,.09) 0 2px,transparent 2px 5px)}
 .live-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
 .live-controls select{padding:4px 6px;font-size:10px}
+.pair-input{display:block;width:100%;margin:3px 0 9px}
+.qr-box svg{display:block;width:100%;height:100%}
+.pair-note{margin-bottom:8px}
+.pair-devices-title{margin-top:14px}
 .live-state-chip{font-family:var(--mono);font-size:9.5px;border:1px solid var(--rule);border-radius:6px;padding:2px 6px;background:rgba(255,253,247,.65)}
 .actogram-inner.cols-24{--cols:24}
 .actogram-inner.cols-48{--cols:48}

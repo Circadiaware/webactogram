@@ -9,6 +9,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .service import PairAuthError, PairReplayError, validate_loopback_base_url
+
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 TOKEN_MARKER = "__WA_TOKEN__"
 MAX_BODY_BYTES = 1_048_576
@@ -137,6 +139,9 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                     payload = self.server.service.live_tape(query.get("limit", ["72"])[0])
                     self._send_json(200, payload)
                     return
+                if path == "/api/pair/status":
+                    self._send_json(200, self.server.service.pairing_status())
+                    return
                 if path == "/api/export":
                     fmt = query.get("format", ["json"])[0]
                     fmt, payload = self.server.service.export(fmt)
@@ -153,14 +158,20 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json(500, {"error": "internal error"})
 
+    def _own_base_url(self):
+        host = self.headers.get("Host", "")
+        return validate_loopback_base_url("http://" + host)
+
     def do_POST(self):
         if not self._host_allowed():
             self._send_json(403, {"error": "forbidden host"})
             return
-        if not self._token_ok():
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        peer_routes = path in ("/api/sync/push", "/api/pair/claim")
+        if not peer_routes and not self._token_ok():
             self._send_json(403, {"error": "invalid session token"})
             return
-        parsed = urllib.parse.urlsplit(self.path)
         try:
             length = int(self.headers.get("Content-Length", "0") or "0")
         except ValueError:
@@ -177,6 +188,50 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "invalid JSON body"})
             return
         try:
+            if path == "/api/pair/claim":
+                if set(payload) - {"code", "device_id", "base_url"}:
+                    raise ValueError("pairing request contains non-allowlisted fields")
+                accepted = self.server.service.accept_pairing(
+                    payload.get("code"), payload.get("device_id"), payload.get("base_url")
+                )
+                self._send_json(200, accepted)
+                return
+            if path == "/api/sync/push":
+                try:
+                    reply = self.server.service.receive_sync_push(
+                        self.headers.get("X-WA-Pair-Id"),
+                        self.headers.get("X-WA-Pair-Token"),
+                        self.headers.get("X-WA-Request-Id"),
+                        self.headers.get("X-WA-Timestamp"),
+                        payload,
+                    )
+                except PairAuthError:
+                    self._send_json(401, {"error": "invalid or stale pairing credentials"})
+                    return
+                except PairReplayError:
+                    self._send_json(409, {"error": "replayed sync request"})
+                    return
+                self._send_json(200, reply)
+                return
+            if path == "/api/pair/invite":
+                own_base_url = self._own_base_url()
+                self._send_json(200, self.server.service.create_invite(own_base_url))
+                return
+            if path == "/api/pair/join":
+                inviter_url = payload.get("inviter_url")
+                code = payload.get("code")
+                own_base_url = self._own_base_url()
+                if not isinstance(inviter_url, str) or not isinstance(code, str):
+                    raise ValueError("inviter URL and short code are required")
+                result = self.server.service.claim_invite(inviter_url, code, own_base_url)
+                self._send_json(200, result)
+                return
+            if path == "/api/sync/now":
+                pair_id = payload.get("pair_id")
+                if pair_id is not None and not isinstance(pair_id, str):
+                    raise ValueError("pair_id must be a string")
+                self._send_json(200, self.server.service.sync_peer(pair_id))
+                return
             if parsed.path == "/api/consent":
                 source_id = payload.get("source_id", "")
                 action = payload.get("action", "")

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import sys
 import webbrowser
+from pathlib import Path
 
+from .editions import build_edition
 from .store import ActogramStore, default_data_dir
 from .service import DigitalActogramService
 from .web import DigitalActogramHTTPServer
@@ -19,19 +21,27 @@ def build_parser():
     parser.add_argument("--data-dir", default=None, help="Local data directory (defaults to the per-user application data directory).")
     parser.add_argument("--port", type=int, default=0, help="Loopback port; default 0 chooses a free port.")
     parser.add_argument("--no-browser", action="store_true", help="Print the local URL without opening a browser.")
+    parser.add_argument("--edition", choices=["personal", "participant"], default="personal", help="Build and serve the selected separate static edition artifact.")
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
     data_dir = args.data_dir or str(default_data_dir())
-    store = ActogramStore(data_dir + "/actogram.sqlite3" if not str(data_dir).endswith("actogram.sqlite3") else data_dir)
+    if str(data_dir).endswith("actogram.sqlite3"):
+        store_path = Path(data_dir)
+        base_dir = store_path.parent
+    else:
+        base_dir = Path(data_dir)
+        store_path = base_dir / "actogram.sqlite3"
+    edition_dir = build_edition(args.edition, base_dir / "editions" / args.edition)
+    store = ActogramStore(store_path)
     service = DigitalActogramService(store)
-    server = DigitalActogramHTTPServer(("127.0.0.1", args.port), service)
+    server = DigitalActogramHTTPServer(("127.0.0.1", args.port), service, static_dir=edition_dir)
     port = server.server_address[1]
     url = "http://127.0.0.1:{}/".format(port)
-    print("WebActogram digital actogram is available locally at {}".format(url))
-    print("Data stays offline in the configured local data directory. Press Ctrl+C to stop.")
+    print("WebActogram digital actogram is available locally at {}".format(url), flush=True)
+    print("Data stays offline in the configured local data directory. Press Ctrl+C to stop.", flush=True)
     try:
         if not args.no_browser:
             try:

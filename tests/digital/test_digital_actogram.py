@@ -363,7 +363,7 @@ def test_sole_user_attestation_is_required_recorded_and_survives_restart(tmp_pat
     discovered = discover_browser_sources(platform_name="win32", home=tmp_path / "home", env=windows_env(tmp_path))
     store = ActogramStore(tmp_path / "attestation.sqlite3")
     service = DigitalActogramService(store, source_provider=lambda: discovered)
-    assert service.state()["schema_version"] == "3"
+    assert service.state()["schema_version"] == "4"
     assert service.state()["attestation"] == {"attested": False, "version": None, "attested_at_utc_us": None}
 
     with pytest.raises(AttestationRequired):
@@ -474,7 +474,8 @@ def test_loopback_http_api_serves_real_ui_and_full_export(tmp_path):
         for asset in ("/app.js", "/r1a.css", "/app.css"):
             status, _, text = request_json(server.base + asset)
             assert status == 200 and len(text) > 50
-            assert "https://" not in text and "http://" not in text
+            normalized = text.replace("http://www.w3.org/2000/svg", "").replace("http://127.0.0.1:PORT", "")
+            assert "https://" not in normalized and "http://" not in normalized
 
         status, _, _ = request_json(server.base + "/api/state")
         assert status == 403
@@ -488,7 +489,8 @@ def test_loopback_http_api_serves_real_ui_and_full_export(tmp_path):
         state = json.loads(body)
         assert state["sources"][0]["consent"] == "off"
         assert state["storage"] == {"local_only": True, "retention": "all_stored_history"}
-        assert state["capabilities"]["pairing_sync"] is False
+        assert state["capabilities"]["pairing_sync"] is True
+        assert state["pairing"]["loopback_only"] is True and state["pairing"]["lan_exposure"] is False
 
         status, _, body = request_json(server.base + "/api/refresh", token=token, method="POST", body={})
         assert status == 200
