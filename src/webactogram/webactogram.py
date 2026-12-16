@@ -35,6 +35,9 @@
 
 ## Imports
 
+# Postpone annotation evaluation (PEP 563) so annotations using built-in generics or PEP 604 unions remain importable on the declared Python 3.7 and 3.8 runtimes.
+from __future__ import annotations
+
 # Native IO
 import argparse
 import configparser
@@ -87,17 +90,55 @@ _LEGACY_FREQ_ALIASES = {
     'U': 'us',
     'N': 'ns',
 }
-_FREQ_PATTERN = re.compile(r'^(?P<multiplier>\d*)(?P<unit>[A-Za-z]+)(?P<suffix>.*)$')
+# Match one frequency component: an optional integer or decimal multiplier (1.5, .5, 1.) followed by a unit of letters. re.sub rewrites every component of a compound alias such as '1H30T' instead of only the leading token.
+_FREQ_COMPONENT_PATTERN = re.compile(r'(?P<multiplier>(?:\d+(?:\.\d*)?|\.\d+))?(?P<unit>[A-Za-z]+)')
 
 
 def normalize_freq(freq: str) -> str:
-    """Translate legacy pandas frequency aliases such as '15T' or '1H' to their current spelling ('15min', '1h') while leaving modern aliases like 'min', 'h' and 'D' untouched."""
-    match = _FREQ_PATTERN.match(freq)
-    if match:
+    """Translate every legacy pandas frequency alias component such as '15T', '1.5H' or '1H30T' to its current spelling ('15min', '1.5h', '1h30min') while leaving modern aliases like 'min', 'h', 'D' and anchored aliases like 'MS' or 'W-SUN' untouched."""
+    def replace_component(match):
         alias = _LEGACY_FREQ_ALIASES.get(match.group('unit'))
-        if alias is not None:
-            return f"{match.group('multiplier')}{alias}{match.group('suffix')}"
-    return freq
+        if alias is None:
+            return match.group(0)
+        return f"{match.group('multiplier') or ''}{alias}"
+
+    return _FREQ_COMPONENT_PATTERN.sub(replace_component, freq)
+
+
+def resolve_freq(freq: str) -> tuple[str, pd.Timedelta, int]:
+    """Normalize a pandas frequency alias and validate that it can drive daily actogram binning.
+
+    Returns ``(normalized_freq, interval, bins_per_day)``. The actogram assigns a fixed number of equal bins to every 24-hour day and reshapes each day into that grid, so the interval must have a constant duration and divide 24 hours into a whole number of bins. Non-fixed calendar aliases such as ``MS`` (month start) or ``W`` (week) do not have a constant duration, and frequencies such as ``50min`` would drift across midnight and leave a partial bin at the end of each day; reject both with a clear message instead of failing later inside pandas or the pcolormesh reshape.
+    """
+    normalized = normalize_freq(freq)
+    try:
+        # to_offset reports the syntax detail for unknown or removed aliases; prefix it with the CLI option name so the error is actionable.
+        offset = pd.tseries.frequencies.to_offset(normalized)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid --freq value {freq!r}: {exc}") from exc
+
+    try:
+        # Fixed offsets (minutes, hours, days, ...) convert to a Timedelta; calendar offsets (MonthBegin, Week, BusinessDay, ...) reject the conversion because they are not fixed-duration.
+        interval = pd.Timedelta(offset)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Unsupported --freq value {freq!r}: {normalized!r} is a non-fixed calendar alias whose intervals do not have a constant duration. Choose a fixed frequency that divides 24 hours evenly (for example 15min, 30min, 1h or D)."
+        ) from exc
+
+    # Compare integer nanoseconds instead of float minutes so decimal aliases such as 1.5h (90min) are checked for exact divisibility without floating-point rounding surprises.
+    nanosecond = pd.Timedelta('1ns')
+    day_ns = pd.Timedelta(days=1) // nanosecond
+    interval_ns = interval // nanosecond
+    if interval_ns <= 0:
+        raise ValueError(f"Unsupported --freq value {freq!r}: the interval must be positive.")
+
+    if day_ns % interval_ns != 0:
+        bins_per_day = day_ns / interval_ns
+        raise ValueError(
+            f"Unsupported --freq value {freq!r}: a 24-hour day is not a whole multiple of {normalized!r} ({bins_per_day:g} bins per day). Choose a fixed frequency that divides 24 hours evenly so every bin aligns with calendar days (for example 15min, 30min, 1h or D)."
+        )
+
+    return normalized, interval, day_ns // interval_ns
 
 
 ## Main class
@@ -107,7 +148,7 @@ class Actography:
         self.png = args.png  # save as png
         self.save_csv = args.csv  # save as csv
 
-        self.freq = normalize_freq(args.freq)  # normalize legacy aliases before pandas uses the frequency (and before deriving interval values from it)
+        self.freq, freq_delta, self.freq_no = resolve_freq(args.freq)  # normalize legacy aliases and validate the fixed daily binning grid before pandas uses the frequency
         self.norm = args.normalize
         self.dblur = args.daily_blur
         self.hblur = args.hourly_blur
@@ -131,10 +172,9 @@ class Actography:
         self.df = pd.DataFrame() # activity dataframe (each row === site visit time)
         self.binned_df = pd.DataFrame() # df binned by interval (e.g. 15 min)
 
-        # Derive the interval from pandas itself instead of slicing the frequency string, so any supported alias (e.g. '15min', '1h', 'D') works.
-        freq_minutes = pd.Timedelta(pd.tseries.frequencies.to_offset(self.freq)) / pd.Timedelta(minutes=1)  # frequency interval in minutes
+        # Derive the interval from pandas itself instead of slicing the frequency string, so any supported fixed alias (e.g. '15min', '1h30min', 'D') works and freq_no always matches the validated whole number of daily bins.
+        freq_minutes = freq_delta / pd.Timedelta(minutes=1)  # frequency interval in minutes
         self.freq_intv = freq_minutes / 60  # frequency interval in hours
-        self.freq_no = int(24 * 60 / freq_minutes)  # frequency number
 
         self.h1 = np.linspace(0, 24, self.freq_no, endpoint=False)  # 24 hour range
         self.h2 = np.linspace(0, 48, 2*self.freq_no, endpoint=False)  # 48 hour range
