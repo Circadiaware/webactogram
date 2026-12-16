@@ -46,6 +46,14 @@ SQLite database in a per-user data directory (override with `WEBACTOGRAM_DATA_DI
 
 Manual imports accept UTC ISO-8601 timestamp-only JSON/CSV fixtures/files; any extra columns are ignored structurally, and sentinel content tests verify no leak.
 
+### Refined mobile capability notes (relayed read-only tooling check, 2026-12-16)
+
+These are interface assumptions to verify again when implementing mobile adapters; they are not shipped capabilities in M1a.
+
+- Android `UsageEvents.Event.USER_INTERACTION` + timestamp is a sparse indirect interaction event; no coverage is implied. `ACTIVITY_RESUMED` is foreground only, not human input. `queryEvents` uses inclusive start and exclusive end; OS retention is only a few days; locked or API R sources need care; `PACKAGE_USAGE_STATS` is granted through Settings. Never query or log package names, class names, event extras or app identities. Android framework-only Java is feasible with installed JDK/SDK tools; offline Gradle caches are uncertain and not a first-slice dependency.
+- iOS 26.4+ `DeviceActivityData.activityData(filteredBy:using:)` is a direct route separate from the report extension sandbox; customer installations are limited to EU device location and EU Apple Account with the Family Controls entitlement and `approvedWithDataAccess` (which can displace another app and requires a warning before opt-in). Coarse `totalActivityDuration` segments are screen-on, not input and must not be promoted to input. Check documented `ActivitySegment.firstPickup` as a possible narrow proxy later without accessing app/domain identities. No Xcode/Swift toolchain is available in this environment; iOS implementation must ship native source plus offline contract/simulator test instructions with an explicit build gap.
+- In-app-only telemetry is not device-wide. Prefer a shared production UI offline with a versioned adapter contract across desktop and native Android WebView/iOS WKWebView when viable; the local HTTP server and bundled static assets remain the desktop delivery path for M1a. Never infer general OS impossibility from an unavailable method; record concrete restrictions.
+
 ### GUI contract
 
 A local-only HTTP server on `127.0.0.1` with an ephemeral port and per-run token serves an R1a-styled single-page app (same palette, typography, layout, lanes, toolbar and dialog structure). No external assets or network requests. Endpoints:
@@ -56,8 +64,16 @@ A local-only HTTP server on `127.0.0.1` with an ephemeral port and per-run token
 - `GET /api/view?start=&end=&bin=&offset=` returns binned day rows per source for display only; full history remains stored.
 - `GET /api/export?format=json|csv&scope=all` returns allowlisted observations/provenance; default is full history.
 
+## Checkpoint P1a evidence (2026-12-16)
+
+- Baseline before changes: master `8e59c9709e1d7129e24b4509b40d595e1d8e1e9f`, origin HEAD same, existing suite 97 passed.
+- Commits on `feat/digital-actogram`: plan `b65973d`; functional vertical slice `26f150e` with chronological SemVer 0.5.2 -> 0.6.0.
+- Verified on Python 3.13.12, pytest 9.2.0, pandas 3.1.2: full suite 102 passed (97 existing + 5 new synthetic-fixture tests). New tests generate Chromium/Edge-format, Firefox and Safari-format SQLite under pytest tmp paths with sentinel content markers; no real browser profile, device history or non-loopback network was accessed. `node --check` passed for `app.js`; `webactogram-gui --help` exited 0.
+- Evidence covers opt-in/skip, enable/refresh, idempotent duplicate refresh, immutable observation triggers, exact UTC epoch conversion across DST, 400-day history retention through views and pause/resume, source error categories without paths, sentinel absence from SQLite bytes/JSON/CSV, loopback token/Host enforcement and full-history exports.
+- Browser visual/interaction check was not completed in this block: the installed Chromium headless command did not exit promptly in this environment; no screenshot or browser-runtime interaction is claimed. API, static asset serving, JS syntax and synthetic data path are verified instead.
+
 ## Active queue and budget
 
-P1 budget is 165 active minutes total, checkpoint at first meaningful proof or 24 active minutes. Current block plans: docs/plan commit, store and acquisition adapter with synthetic fixture tests, local GUI vertical slice with real read-back/export, verification and checkpoint report. No production push, merge, release, tag, dependency install, real profile access or physical device operation.
+P1 budget is 165 active minutes total, checkpoint at first meaningful proof or 24 active minutes. Checkpoint P1a reached the first meaningful proof and is handed back. Remaining budget will be charged by the lead from cumulative P1 usage; no self-renewal. No production push, merge, release, tag, dependency install, real profile access or physical device operation.
 
 Parked with return trigger: pairing/sync (after store/adapter contract and isolated two-instance test harness), live OS polling (after M1a store/UI verified), full 48 h/tape/R1a parity (next P block), packaging entry points (after GUI vertical slice), participant build exclusion (before any packaging/release claim).
