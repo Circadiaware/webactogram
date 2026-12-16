@@ -587,8 +587,8 @@ class Actography:
             """
             bdf = pd.DataFrame(data=self.df, index=self.df.index)  # create a dataframe with the same index as self.df
 
-            d1 = self.df.index.min().floor(freq='D') - timedelta(days=1)  # get the first date in the index and subtract one day
-            d2 = self.df.index.max().ceil(freq='D') - timedelta(days=1, seconds=1)  # get the last date in the index and subtract one day and one second
+            d1 = self.df.index.min().floor(freq='D')  # start at midnight of the first visit day
+            d2 = self.df.index.max().floor(freq='D') + timedelta(days=1, seconds=-1)  # last second of the last visit day; floor keeps a visit at exactly midnight in that day instead of shifting the range one day earlier and truncating the final day
             days = pd.date_range(d1, d2, freq=self.act.freq)  # create a date range from the first date to the last date with the specified frequency
 
             bdf = bdf.reindex(days, fill_value=0)  # reindex the dataframe with the date range and fill the NaN values with 0
