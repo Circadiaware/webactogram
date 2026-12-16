@@ -31,6 +31,7 @@ def make_actography(**overrides):
         printer_friendly=False,
         legacy=False,
         start="available",
+        end=None,
     )
     defaults.update(overrides)
     return Actography(SimpleNamespace(**defaults))
