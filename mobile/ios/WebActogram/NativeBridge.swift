@@ -62,8 +62,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         case "getState":
             return store.stateJson(edition: edition)
         case "attestSoleUser":
-            store.attestSoleUser()
-            return store.stateJson(edition: edition)
+            do { try store.attestSoleUser(); return store.stateJson(edition: edition) }
+            catch { return error(error.localizedDescription) }
         case "setConsent":
             guard args.count >= 2, let sourceId = args[0] as? String, let action = args[1] as? String else { return error("invalid arguments") }
             do {

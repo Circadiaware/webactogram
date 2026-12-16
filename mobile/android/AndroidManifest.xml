@@ -4,12 +4,13 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <application
         android:label="__APP_LABEL__"
+        android:debuggable="true"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
         <activity
-            android:name=".MainActivity"
+            android:name="org.webactogram.mobile.MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
             <intent-filter>

@@ -2,7 +2,14 @@
 (function () {
   'use strict';
 
-  var TOKEN = document.querySelector('meta[name="wa-token"]').content;
+  var TOKEN = '';
+  (function () {
+    var match = (window.location.hash || '').match(/(?:^#|&)token=([A-Za-z0-9_-]+)/);
+    if (match) {
+      TOKEN = match[1];
+      try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (err) { /* fragment already detached from API requests */ }
+    }
+  })();
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var DOW_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -842,7 +849,10 @@
       if (target.id === 'setup-submit') {
         if (!state.setup.choice || state.setup.choice !== 'sole' || !state.setup.selected.size) return;
         var ids = Array.from(state.setup.selected);
-        Promise.all(ids.map(function (id) { return api('/api/consent', { method: 'POST', body: JSON.stringify({ source_id: id, action: 'enable', attestation: 'sole_user_v1' }) }); }))
+        api('/api/attest', { method: 'POST', body: JSON.stringify({ choice: 'sole' }) })
+          .then(function () {
+            return Promise.all(ids.map(function (id) { return api('/api/consent', { method: 'POST', body: JSON.stringify({ source_id: id, action: 'enable' }) }); }));
+          })
           .then(function () { closeDialog(els['setup-dialog']); toast('Opted in to ' + ids.length + ' source' + (ids.length === 1 ? '' : 's') + '. Press Refresh to read retrospective timestamps.'); return reloadAll(); })
           .catch(function (err) { toast(err.message); });
         return;

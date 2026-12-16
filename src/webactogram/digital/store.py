@@ -23,6 +23,8 @@ from .model import (
 
 SCHEMA_VERSION = "4"
 SOLE_USER_ATTESTATION = "sole_user_v1"
+SYNC_PAGE_OBSERVATIONS = 1500
+SYNC_PAGE_LIVE_RUNS = 1000
 LIVE_STATES = ("direct_input", "monitored_quiet", "unavailable")
 SYNC_OBSERVATION_FIELDS = (
     "device_id", "source_id", "evidence_kind", "timestamp_utc_us",
@@ -61,7 +63,24 @@ class ActogramStore:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._harden_posix_permissions()
         self._initialize()
+
+    def _harden_posix_permissions(self):
+        """Owner-only local data permissions on POSIX; Windows ACL inheritance is left untouched."""
+
+        if os.name != "posix":
+            return
+        try:
+            os.chmod(self.path.parent, 0o700)
+        except OSError:
+            pass
+        for candidate in (self.path, Path(str(self.path) + "-wal"), Path(str(self.path) + "-shm"), Path(str(self.path) + "-journal")):
+            try:
+                if candidate.exists():
+                    os.chmod(candidate, 0o600)
+            except OSError:
+                pass
 
     def _connect(self):
         conn = sqlite3.connect(str(self.path), timeout=5.0)
@@ -78,6 +97,7 @@ class ActogramStore:
             conn.commit()
         finally:
             conn.close()
+            self._harden_posix_permissions()
 
     def _initialize(self):
         with self._open() as conn:
@@ -257,10 +277,22 @@ class ActogramStore:
             "attested_at_utc_us": int(at) if at and version == SOLE_USER_ATTESTATION else None,
         }
 
-    def set_consent(self, source_id, consent, attestation=None):
+    def attest_sole_user(self):
+        """Record the server-side sole-user attestation after an explicit authorized onboarding action."""
+
+        at = now_utc_us()
+        with self._open() as conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('sole_user_attestation', ?)", (SOLE_USER_ATTESTATION,))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('sole_user_attested_at_utc_us', ?)", (str(at),))
+            conn.execute(
+                "INSERT INTO audit_events(at_utc_us, source_id, action, outcome) VALUES(?, ?, ?, ?)",
+                (at, None, "attestation", SOLE_USER_ATTESTATION),
+            )
+
+    def set_consent(self, source_id, consent):
         """Set explicit opt-in state: off, enabled or paused. Does not delete history.
 
-        Enabling any source requires either a recorded sole-user attestation or the explicit ``SOLE_USER_ATTESTATION`` value supplied with the request. The attestation is recorded in local ``meta`` before consent changes, so a fresh raw API call or a restart cannot enable collection without it. No name, account or device identity is stored.
+        Enabling any source requires the attestation already recorded server-side by ``attest_sole_user``; a caller-supplied constant on consent cannot bypass onboarding. No name, account or device identity is stored.
         """
 
         if consent not in CONSENT_STATES:
@@ -271,14 +303,7 @@ class ActogramStore:
             if source_exists is None:
                 raise KeyError("unknown source")
             if consent == "enabled" and self._get_meta(conn, "sole_user_attestation") != SOLE_USER_ATTESTATION:
-                if attestation != SOLE_USER_ATTESTATION:
-                    raise AttestationRequired("sole-user attestation required before enabling a source")
-                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('sole_user_attestation', ?)", (SOLE_USER_ATTESTATION,))
-                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('sole_user_attested_at_utc_us', ?)", (str(at),))
-                conn.execute(
-                    "INSERT INTO audit_events(at_utc_us, source_id, action, outcome) VALUES(?, ?, ?, ?)",
-                    (at, source_id, "attestation", "sole_user_v1"),
-                )
+                raise AttestationRequired("sole-user attestation required before enabling a source")
             conn.execute("UPDATE sources SET consent=? WHERE source_id=?", (consent, source_id))
             conn.execute(
                 "INSERT INTO audit_events(at_utc_us, source_id, action, outcome) VALUES(?, ?, ?, ?)",
@@ -624,6 +649,46 @@ class ActogramStore:
             )
             return cursor.rowcount == 1
 
+    def local_sync_totals(self):
+        device = self.device_id
+        with self._open() as conn:
+            obs = conn.execute("SELECT COUNT(*) FROM observations WHERE device_id=?", (device,)).fetchone()[0]
+            live = conn.execute("SELECT COUNT(*) FROM live_runs WHERE device_id=?", (device,)).fetchone()[0]
+        return {"observations": obs, "live_runs": live}
+
+    def local_sync_page(self, obs_offset=0, live_offset=0, obs_limit=SYNC_PAGE_OBSERVATIONS, live_limit=SYNC_PAGE_LIVE_RUNS):
+        """Bounded allowlisted local-device page for resumable multi-batch sync; never includes remote rows or secrets."""
+
+        for name, value in (("obs_offset", obs_offset), ("live_offset", live_offset)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("sync offset must be a non-negative integer")
+        obs_limit = min(int(obs_limit), SYNC_PAGE_OBSERVATIONS)
+        live_limit = min(int(live_limit), SYNC_PAGE_LIVE_RUNS)
+        device = self.device_id
+        with self._open() as conn:
+            obs_total = conn.execute("SELECT COUNT(*) FROM observations WHERE device_id=?", (device,)).fetchone()[0]
+            live_total = conn.execute("SELECT COUNT(*) FROM live_runs WHERE device_id=?", (device,)).fetchone()[0]
+            observations = [
+                {name: row[name] for name in SYNC_OBSERVATION_FIELDS}
+                for row in conn.execute(
+                    "SELECT " + ", ".join(SYNC_OBSERVATION_FIELDS) + " FROM observations WHERE device_id=? ORDER BY timestamp_utc_us, source_id LIMIT ? OFFSET ?",
+                    (device, obs_limit, obs_offset),
+                )
+            ]
+            live_runs = [
+                {name: row[name] for name in SYNC_LIVE_RUN_FIELDS}
+                for row in conn.execute(
+                    "SELECT " + ", ".join(SYNC_LIVE_RUN_FIELDS) + " FROM live_runs WHERE device_id=? ORDER BY start_utc_us, source_id LIMIT ? OFFSET ?",
+                    (device, live_limit, live_offset),
+                )
+            ]
+        return {
+            "device_id": device,
+            "observations": observations,
+            "live_runs": live_runs,
+            "page": {"obs_total": obs_total, "live_total": live_total, "obs_offset": obs_offset, "live_offset": live_offset, "obs_limit": obs_limit, "live_limit": live_limit},
+        }
+
     def local_sync_payload(self):
         """Allowlisted local-device payload only; never includes remote rows, tokens or paths."""
 
@@ -709,6 +774,7 @@ class ActogramStore:
         duplicate_obs = 0
         inserted_live = 0
         duplicate_live = 0
+        extended_live = 0
         with self._open() as conn:
             for item in observations:
                 cursor = conn.execute(
@@ -720,12 +786,31 @@ class ActogramStore:
                 else:
                     duplicate_obs += 1
             for run in live_runs:
-                cursor = conn.execute(
-                    "INSERT OR IGNORE INTO live_runs(device_id, source_id, state, cadence_seconds, window_seconds, observed_offset_minutes, start_utc_us, tick_count, acquired_utc_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    tuple(run[name] for name in SYNC_LIVE_RUN_FIELDS),
-                )
-                if cursor.rowcount == 1:
+                existing = conn.execute(
+                    "SELECT state, cadence_seconds, window_seconds, observed_offset_minutes, tick_count FROM live_runs WHERE device_id=? AND source_id=? AND start_utc_us=?",
+                    (run["device_id"], run["source_id"], run["start_utc_us"]),
+                ).fetchone()
+                if existing is None:
+                    conn.execute(
+                        "INSERT INTO live_runs(device_id, source_id, state, cadence_seconds, window_seconds, observed_offset_minutes, start_utc_us, tick_count, acquired_utc_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        tuple(run[name] for name in SYNC_LIVE_RUN_FIELDS),
+                    )
                     inserted_live += 1
+                    continue
+                immutable_same = (
+                    existing["state"] == run["state"]
+                    and existing["cadence_seconds"] == run["cadence_seconds"]
+                    and existing["window_seconds"] == run["window_seconds"]
+                    and existing["observed_offset_minutes"] == run["observed_offset_minutes"]
+                )
+                if not immutable_same:
+                    raise ValueError("conflicting live run attributes for existing run start")
+                if run["tick_count"] > existing["tick_count"]:
+                    conn.execute(
+                        "UPDATE live_runs SET tick_count=? WHERE device_id=? AND source_id=? AND start_utc_us=?",
+                        (run["tick_count"], run["device_id"], run["source_id"], run["start_utc_us"]),
+                    )
+                    extended_live += 1
                 else:
                     duplicate_live += 1
         return {
@@ -734,6 +819,7 @@ class ActogramStore:
             "observations_duplicates": duplicate_obs,
             "live_runs_inserted": inserted_live,
             "live_runs_duplicates": duplicate_live,
+            "live_runs_extended": extended_live,
         }
 
     def device_summaries(self):

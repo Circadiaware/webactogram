@@ -112,7 +112,8 @@ def test_two_instance_pair_sync_overlap_offline_reconnect_and_security(tmp_path)
     # One live run on A with two equal consecutive ticks is synced with its original device/cadence provenance.
     service_a.store.ensure_source(SourceDescriptor(WINDOWS_SOURCE_ID, "Synthetic live", "windows_live", "direct_input", capability_note="synthetic"))
     service_a.store.set_live_config(WINDOWS_SOURCE_ID, 60, 60)
-    service_a.store.set_consent(WINDOWS_SOURCE_ID, "enabled", attestation=SOLE_USER_ATTESTATION)
+    service_a.store.attest_sole_user()
+    service_a.store.set_consent(WINDOWS_SOURCE_ID, "enabled")
     assert service_a.store.append_live_tick(WINDOWS_SOURCE_ID, "direct_input", base_time, 60, 60, 60) == "appended"
     assert service_a.store.append_live_tick(WINDOWS_SOURCE_ID, "direct_input", base_time + 60 * SECOND_US, 60, 60, 60) == "extended"
 

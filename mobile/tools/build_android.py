@@ -24,7 +24,7 @@ from build_mobile_editions import build_mobile_edition, FORBIDDEN_PARTICIPANT_PA
 
 ANDROID_SRC = ROOT / "mobile" / "android"
 PACKAGE = "org.webactogram.mobile"
-VERSION_NAME = "0.10.0"
+VERSION_NAME = "0.10.1"
 
 
 def find_jdk(explicit=None):
@@ -131,7 +131,7 @@ def build_edition(edition, sdk, jdk, platform, build_tools):
     generated = ROOT / "build" / "mobile" / "android" / "generated" / PACKAGE.replace(".", "/")
     generated.mkdir(parents=True, exist_ok=True)
     (generated / "BuildConfig.java").write_text(
-        "package {};\npublic final class BuildConfig {{\n    public static final String EDITION = \"{}\";\n    public static final String VERSION_NAME = \"{}\";\n}}\n".format(PACKAGE, edition, VERSION_NAME),
+        "package {};\npublic final class BuildConfig {{\n    public static final String EDITION = \"{}\";\n    public static final String VERSION_NAME = \"{}\";\n    public static final boolean DEBUG = true;\n}}\n".format(PACKAGE, edition, VERSION_NAME),
         encoding="utf-8",
     )
     manifest_template = (ANDROID_SRC / "AndroidManifest.xml").read_text(encoding="utf-8")

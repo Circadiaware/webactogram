@@ -141,7 +141,8 @@ def test_live_engine_distinct_states_lossless_runs_gaps_pause_resume_and_multi_d
     assert probe.calls == 0
     with pytest.raises(ValueError):
         service.set_consent(WINDOWS_SOURCE_ID, "enable")
-    service.set_consent(WINDOWS_SOURCE_ID, "enable", attestation=SOLE_USER_ATTESTATION)
+    service.attest_sole_user("sole")
+    service.set_consent(WINDOWS_SOURCE_ID, "enable")
 
     expected = []
     outcomes = []
@@ -274,7 +275,8 @@ def test_live_view_bin_details_and_tape_gap_semantics(tmp_path):
     ]
     service, store, clock, probe = make_live_service(tmp_path, queue, start_us=start)
     service.configure_live(WINDOWS_SOURCE_ID, 3600, 3600)
-    service.set_consent(WINDOWS_SOURCE_ID, "enable", attestation=SOLE_USER_ATTESTATION)
+    service.attest_sole_user("sole")
+    service.set_consent(WINDOWS_SOURCE_ID, "enable")
     for _ in range(3):
         service.poll_live_once()
         clock.advance(3600)
@@ -335,7 +337,9 @@ def test_live_http_endpoints_and_foreground_collector_loop(tmp_path):
     try:
         status, body = call("/api/live/config", {"source_id": WINDOWS_SOURCE_ID, "cadence_seconds": 60, "window_seconds": 60})
         assert status == 200 and json.loads(body)["config"]["cadence_seconds"] == 60
-        status, body = call("/api/consent", {"source_id": WINDOWS_SOURCE_ID, "action": "enable", "attestation": SOLE_USER_ATTESTATION})
+        status, body = call("/api/attest", {"choice": "sole"})
+        assert status == 200
+        status, body = call("/api/consent", {"source_id": WINDOWS_SOURCE_ID, "action": "enable"})
         assert status == 200
         status, body = call("/api/live/tick", {})
         result = json.loads(body)["results"][0]

@@ -140,7 +140,8 @@ def test_chromium_opt_in_refresh_store_readback_and_content_exclusion(tmp_path):
     assert before_opt_in["results"][0]["status"] == "skipped"
     assert store.history_summary()["observation_count"] == 0
 
-    service.set_consent("browser:chromium:chrome:p1", "enable", attestation="sole_user_v1")
+    service.attest_sole_user("sole")
+    service.set_consent("browser:chromium:chrome:p1", "enable")
     first = service.refresh()
     result = first["results"][0]
     assert result["status"] == "ok"
@@ -248,7 +249,8 @@ def test_year_long_history_views_pause_and_resume_never_truncate(tmp_path):
     discovered = discover_browser_sources(platform_name="win32", home=tmp_path / "home", env=windows_env(tmp_path))
     store = ActogramStore(tmp_path / "store.sqlite3")
     service = DigitalActogramService(store, source_provider=lambda: discovered)
-    service.set_consent("browser:chromium:chrome:p1", "enable", attestation="sole_user_v1")
+    service.attest_sole_user("sole")
+    service.set_consent("browser:chromium:chrome:p1", "enable")
     result = service.refresh()
     assert result["results"][0]["inserted"] == 400
     snapshot = store.read_observations()
@@ -280,7 +282,8 @@ def test_year_long_history_views_pause_and_resume_never_truncate(tmp_path):
     conn.execute("INSERT INTO visits(id, url, visit_time, visit_duration, transition) VALUES(999, 999, ?, 1, 0)", (webkit,))
     conn.commit()
     conn.close()
-    service.set_consent("browser:chromium:chrome:p1", "enable", attestation="sole_user_v1")
+    service.attest_sole_user("sole")
+    service.set_consent("browser:chromium:chrome:p1", "enable")
     resumed = service.refresh()
     assert resumed["results"][0]["inserted"] == 1
     assert store.history_summary()["observation_count"] == 401
@@ -350,7 +353,8 @@ def test_source_errors_invalid_values_and_guest_profile_exclusion(tmp_path, monk
     store = ActogramStore(tmp_path / "store2.sqlite3")
     empty_source = BrowserSource(descriptor, tmp_path / "nope")
     service = DigitalActogramService(store, source_provider=lambda: [empty_source])
-    service.set_consent(descriptor.source_id, "enable", attestation="sole_user_v1")
+    service.attest_sole_user("sole")
+    service.set_consent(descriptor.source_id, "enable")
     result = service.refresh()
     assert result["results"][0]["status"] == "unavailable"
     assert store.history_summary()["observation_count"] == 0
@@ -368,25 +372,38 @@ def test_sole_user_attestation_is_required_recorded_and_survives_restart(tmp_pat
 
     with pytest.raises(AttestationRequired):
         store.set_consent("browser:chromium:chrome:p1", "enabled")
-    with pytest.raises(AttestationRequired):
-        store.set_consent("browser:chromium:chrome:p1", "enabled", attestation="shared-device")
     assert store.attestation_state()["attested"] is False
     assert store.list_sources()[0]["consent"] == "off"
+    with pytest.raises(TypeError):
+        store.set_consent("browser:chromium:chrome:p1", "enabled", attestation="shared-device")
 
     with RunningServer(service) as server:
         token = server.token
+        status, _, html = request_json(server.base + "/")
+        assert status == 200
+        assert server.token not in html and "__WA_TOKEN__" not in html and "wa-token" not in html
+        # Raw unauthenticated attest call is rejected.
+        status, _, _ = request_json(server.base + "/api/attest", method="POST", body={"choice": "sole"})
+        assert status == 403
+        # Caller-supplied constant on consent does not bypass server-recorded attestation.
         status, _, body = request_json(
             server.base + "/api/consent", token=token, method="POST",
-            body={"source_id": "browser:chromium:chrome:p1", "action": "enable"},
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable", "attestation": SOLE_USER_ATTESTATION},
         )
         assert status == 400
         assert "attestation" in json.loads(body)["error"]
         status, _, body = request_json(server.base + "/api/state", token=token)
         assert json.loads(body)["sources"][0]["consent"] == "off"
         assert json.loads(body)["attestation"]["attested"] is False
+        # Shared/family scope is refused server-side; only explicit sole-user authorization records attestation.
+        status, _, _ = request_json(server.base + "/api/attest", token=token, method="POST", body={"choice": "shared"})
+        assert status == 400
+        status, _, body = request_json(server.base + "/api/attest", token=token, method="POST", body={"choice": "sole"})
+        assert status == 200
+        assert json.loads(body)["attestation"]["attested"] is True
         status, _, body = request_json(
             server.base + "/api/consent", token=token, method="POST",
-            body={"source_id": "browser:chromium:chrome:p1", "action": "enable", "attestation": SOLE_USER_ATTESTATION},
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable"},
         )
         assert status == 200
         payload = json.loads(body)
@@ -466,10 +483,8 @@ def test_loopback_http_api_serves_real_ui_and_full_export(tmp_path):
         status, headers, html = request_json(server.base + "/")
         assert status == 200
         assert "Digital actogram" in html
-        token_match = re.search(r'name="wa-token" content="([^"]+)"', html)
-        assert token_match, "token marker was not replaced"
-        token = token_match.group(1)
-        assert token != "__WA_TOKEN__"
+        token = server.token
+        assert token not in html and "__WA_TOKEN__" not in html and "wa-token" not in html
         assert "http://" not in html and "https://" not in html
         for asset in ("/app.js", "/r1a.css", "/app.css"):
             status, _, text = request_json(server.base + asset)
@@ -496,9 +511,16 @@ def test_loopback_http_api_serves_real_ui_and_full_export(tmp_path):
         assert status == 200
         assert json.loads(body)["results"][0]["status"] == "skipped"
 
+        status, _, _ = request_json(
+            server.base + "/api/consent", token=token, method="POST",
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable"},
+        )
+        assert status == 400
+        status, _, _ = request_json(server.base + "/api/attest", token=token, method="POST", body={"choice": "sole"})
+        assert status == 200
         status, _, body = request_json(
             server.base + "/api/consent", token=token, method="POST",
-            body={"source_id": "browser:chromium:chrome:p1", "action": "enable", "attestation": "sole_user_v1"},
+            body={"source_id": "browser:chromium:chrome:p1", "action": "enable"},
         )
         assert status == 200
         status, _, body = request_json(server.base + "/api/refresh", token=token, method="POST", body={})

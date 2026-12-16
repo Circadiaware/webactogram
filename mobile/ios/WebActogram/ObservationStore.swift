@@ -41,6 +41,7 @@ final class ObservationStore {
     private let fileURL: URL
     private let exportDir: URL
     private var data: StoreData
+    private(set) var storageError: String?
 
     init() {
         let fm = FileManager.default
@@ -50,14 +51,33 @@ final class ObservationStore {
         self.fileURL = dir.appendingPathComponent("actogram.json")
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
         self.exportDir = docs.appendingPathComponent("WebActogram", isDirectory: true)
-        if let raw = try? Data(contentsOf: fileURL), let loaded = try? JSONDecoder().decode(StoreData.self, from: raw) {
-            self.data = loaded
+        let device = "dev_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
+        let empty = StoreData(deviceId: String(device), attestationVersion: nil, attestedAtUtcMs: nil, sources: [], observations: [])
+        if fm.fileExists(atPath: fileURL.path) {
+            do {
+                let raw = try Data(contentsOf: fileURL)
+                self.data = try JSONDecoder().decode(StoreData.self, from: raw)
+            } catch {
+                // Fail closed: quarantine the unreadable store without overwriting it and block writes until explicit recovery.
+                let quarantine = dir.appendingPathComponent("actogram.unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                do {
+                    if fm.fileExists(atPath: quarantine.path) { try fm.removeItem(at: quarantine) }
+                    try fm.moveItem(at: fileURL, to: quarantine)
+                    self.data = empty
+                    self.storageError = "Stored data could not be read; original was preserved as \(quarantine.lastPathComponent). Restore or remove it explicitly before new collection; writes are blocked."
+                } catch {
+                    self.data = empty
+                    self.storageError = "Stored data could not be read and quarantine failed (\(error.localizedDescription)); writes are blocked to avoid overwriting data."
+                }
+                return
+            }
         } else {
-            let device = "dev_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)
-            self.data = StoreData(deviceId: String(device), attestationVersion: nil, attestedAtUtcMs: nil, sources: [], observations: [])
+            self.data = empty
         }
         seedSource()
-        save()
+        do { try save() } catch {
+            self.storageError = "Initial local store could not be saved: \(error.localizedDescription)"
+        }
     }
 
     private func seedSource() {
@@ -79,12 +99,14 @@ final class ObservationStore {
         ))
     }
 
-    private func save() {
+    private func save() throws {
+        if let storageError = storageError {
+            throw NSError(domain: "WebActogram", code: 10, userInfo: [NSLocalizedDescriptionKey: storageError])
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        if let raw = try? encoder.encode(data) {
-            try? raw.write(to: fileURL, options: .atomic)
-        }
+        let raw = try encoder.encode(data)
+        try raw.write(to: fileURL, options: [.atomic, .completeFileProtection])
     }
 
     private func isoUtc(_ ms: Int64) -> String {
@@ -111,10 +133,11 @@ final class ObservationStore {
         return ms > 0 && ms <= nowMs + 86_400_000
     }
 
-    func attestSoleUser() {
+    func attestSoleUser() throws {
+        let previous = data
         data.attestationVersion = Self.attestationVersion
         data.attestedAtUtcMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-        save()
+        do { try save() } catch { data = previous; throw error }
     }
 
     func setConsent(sourceId: String, action: String) throws {
@@ -131,8 +154,9 @@ final class ObservationStore {
         if mapped == "enabled" && data.attestationVersion != Self.attestationVersion {
             throw NSError(domain: "WebActogram", code: 3, userInfo: [NSLocalizedDescriptionKey: "sole-user attestation required before enabling a source"])
         }
+        let previous = data
         data.sources[index].consent = mapped
-        save()
+        do { try save() } catch { data = previous; throw error }
     }
 
     func recordInAppTimestamp() throws -> [String: Any] {
@@ -144,10 +168,11 @@ final class ObservationStore {
         let now = Int64(Date().timeIntervalSince1970 * 1000.0)
         if data.observations.contains(where: { $0.sourceId == Self.inAppSource && $0.timestampUtcMs == now }) {
             data.sources[index].lastDuplicates += 1
-            save()
+            do { try save() } catch { data.sources[index].lastDuplicates -= 1; throw error }
             return ["status": "duplicate"]
         }
         let offset = TimeZone.current.secondsFromGMT() / 60
+        let previous = data
         data.observations.append(Observation(
             deviceId: data.deviceId,
             sourceId: Self.inAppSource,
@@ -163,7 +188,7 @@ final class ObservationStore {
         data.sources[index].lastInserted += 1
         data.sources[index].coverageStartMs = now
         data.sources[index].coverageEndMs = now
-        save()
+        do { try save() } catch { data = previous; throw error }
         return ["status": "ok", "inserted": 1, "duplicates": 0, "invalid": 0]
     }
 
@@ -204,6 +229,8 @@ final class ObservationStore {
         let root: [String: Any] = [
             "platform": "ios",
             "edition": edition,
+            "storage_error": storageError ?? NSNull(),
+            "write_blocked": storageError != nil,
             "device_id": data.deviceId,
             "server_time_utc_ms": Int64(Date().timeIntervalSince1970 * 1000.0),
             "attestation": [

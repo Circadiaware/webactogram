@@ -4,21 +4,68 @@ options:
   deploymentTarget:
     iOS: "15.0"
 targets:
-  WebActogram:
+  WebActogramPersonal:
     type: application
     platform: iOS
     sources:
       - path: WebActogram
         excludes:
           - Info.plist
+          - InfoParticipant.plist
+          - PersonalWeb
+          - ParticipantWeb
     resources:
-      - path: WebActogram/Web
+      - path: WebActogram/PersonalWeb
         type: folder
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.webactogram.digital.ios
+        PRODUCT_BUNDLE_IDENTIFIER: org.webactogram.digital.ios.personal
         INFOPLIST_FILE: WebActogram/Info.plist
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
+    preBuildScripts:
+      - name: Verify personal Web assets
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/../tools/verify_ios_edition.py" --edition personal --web "$SRCROOT/WebActogram/PersonalWeb" --plist "$SRCROOT/WebActogram/Info.plist"
+  WebActogramParticipant:
+    type: application
+    platform: iOS
+    sources:
+      - path: WebActogram
+        excludes:
+          - Info.plist
+          - InfoParticipant.plist
+          - PersonalWeb
+          - ParticipantWeb
+    resources:
+      - path: WebActogram/ParticipantWeb
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.webactogram.digital.ios.participant
+        INFOPLIST_FILE: WebActogram/InfoParticipant.plist
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+    preBuildScripts:
+      - name: Verify participant Web assets
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/../tools/verify_ios_edition.py" --edition participant --web "$SRCROOT/WebActogram/ParticipantWeb" --plist "$SRCROOT/WebActogram/InfoParticipant.plist"
+schemes:
+  WebActogramPersonal:
+    build:
+      targets:
+        WebActogramPersonal: all
+    run:
+      config: Debug
+  WebActogramParticipant:
+    build:
+      targets:
+        WebActogramParticipant: all
+    run:
+      config: Debug

@@ -40,12 +40,17 @@ def main(argv=None):
     server = DigitalActogramHTTPServer(("127.0.0.1", args.port), service, static_dir=edition_dir)
     port = server.server_address[1]
     url = "http://127.0.0.1:{}/".format(port)
-    print("WebActogram digital actogram is available locally at {}".format(url), flush=True)
+    launch_url = url + "#token=" + server.token
+    if args.no_browser:
+        # Launcher/bootstrap channel only; the fragment is never sent in HTTP requests, Referer or server logs.
+        print("WebActogram digital actogram launch URL: {}".format(launch_url), flush=True)
+    else:
+        print("WebActogram digital actogram is available locally at {}".format(url), flush=True)
     print("Data stays offline in the configured local data directory. Press Ctrl+C to stop.", flush=True)
     try:
         if not args.no_browser:
             try:
-                webbrowser.open(url)
+                webbrowser.open(launch_url)
             except Exception:
                 pass
         server.serve_forever()

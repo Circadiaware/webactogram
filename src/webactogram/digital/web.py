@@ -102,8 +102,8 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         try:
             if path == "/":
+                # Never disclose the local session token in an unauthenticated GET body; the launcher supplies it via URL fragment.
                 html = (self.server.static_dir / "index.html").read_text(encoding="utf-8")
-                html = html.replace(TOKEN_MARKER, self.server.token)
                 self._send(200, html, CONTENT_TYPES[".html"])
                 return
             if path == "/favicon.ico":
@@ -209,12 +209,19 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/sync/push":
                 try:
+                    try:
+                        pull_obs = int(self.headers.get("X-WA-Pull-Obs-Offset", "0") or "0")
+                        pull_live = int(self.headers.get("X-WA-Pull-Live-Offset", "0") or "0")
+                    except ValueError as exc:
+                        raise ValueError("sync pull offsets must be integers") from exc
                     reply = self.server.service.receive_sync_push(
                         self.headers.get("X-WA-Pair-Id"),
                         self.headers.get("X-WA-Pair-Token"),
                         self.headers.get("X-WA-Request-Id"),
                         self.headers.get("X-WA-Timestamp"),
                         payload,
+                        pull_obs_offset=pull_obs,
+                        pull_live_offset=pull_live,
                     )
                 except PairAuthError:
                     self._send_json(401, {"error": "invalid or stale pairing credentials"})
@@ -255,13 +262,19 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("pair_id must be a string")
                 self._send_json(200, self.server.service.sync_peer(pair_id))
                 return
+            if parsed.path == "/api/attest":
+                choice = payload.get("choice")
+                if not isinstance(choice, str):
+                    raise ValueError("sole-user choice is required")
+                attestation = self.server.service.attest_sole_user(choice)
+                self._send_json(200, {"attestation": attestation})
+                return
             if parsed.path == "/api/consent":
                 source_id = payload.get("source_id", "")
                 action = payload.get("action", "")
                 if not isinstance(source_id, str) or not isinstance(action, str):
                     raise ValueError("source_id and action are required")
-                attestation = payload.get("attestation")
-                source = self.server.service.set_consent(source_id, action, attestation=attestation)
+                source = self.server.service.set_consent(source_id, action)
                 self._send_json(200, {"source": source, "attestation": self.server.service.store.attestation_state()})
                 return
             if parsed.path == "/api/refresh":

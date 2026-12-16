@@ -70,8 +70,9 @@ def test_participant_artifact_is_served_without_personal_tokens_and_keeps_graph_
             html = res.read().decode("utf-8")
         assert "participant build" in html.lower()
         assert FORBIDDEN_PARTICIPANT_PATTERN.search(html) is None
-        token = __import__("re").search(r'name="wa-token" content="([^"]+)"', html).group(1)
-        headers = {"X-WebActogram-Token": token}
+        assert "wa-token" not in html and server.token not in html
+        assert FORBIDDEN_PARTICIPANT_PATTERN.search(html) is None
+        headers = {"X-WebActogram-Token": server.token}
         for path in ("/app.js", "/r1a.css", "/app.css"):
             with urllib.request.urlopen(base + path, timeout=10) as res:
                 text = res.read().decode("utf-8")

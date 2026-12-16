@@ -124,6 +124,8 @@ class LanEncryptedServer:
         self.service = service
         self.expires_utc_us = expires_utc_us
         self._stop = threading.Event()
+        self._connections = set()
+        self._connections_lock = threading.Lock()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.settimeout(0.2)
         try:
@@ -158,6 +160,8 @@ class LanEncryptedServer:
                 except OSError:
                     pass
                 break
+            with self._connections_lock:
+                self._connections.add(conn)
             threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
         try:
             self._sock.close()
@@ -170,6 +174,14 @@ class LanEncryptedServer:
             self._sock.close()
         except OSError:
             pass
+        with self._connections_lock:
+            active = list(self._connections)
+            self._connections.clear()
+        for conn in active:
+            try:
+                conn.close()
+            except OSError:
+                pass
         if self._thread.is_alive():
             self._thread.join(timeout=2)
 
@@ -198,7 +210,9 @@ class LanEncryptedServer:
 
     def _handle(self, conn):
         try:
-            conn.settimeout(6.0)
+            conn.settimeout(15.0)
+            if self._stop.is_set() or self._expired():
+                return
             hello = _recv_exact(conn, 8)
             purpose = hello[6]
             id_len = hello[7]
@@ -209,8 +223,8 @@ class LanEncryptedServer:
             prefix = hello + rest_prefix
             purpose, credential_id, client_pub, client_nonce, prefix, client_mac = parse_client_hello(prefix + client_mac)
             auth_key, credential = self._auth_key_for(purpose, credential_id, prefix, client_mac)
-            if auth_key is None:
-                raise TransportCryptoError("peer authentication failed")
+            if auth_key is None or self._stop.is_set() or self._expired():
+                raise TransportCryptoError("peer authentication failed or sharing stopped")
             server_private = secrets.token_bytes(32)
             server_public = x25519_public(server_private)
             server_nonce = secrets.token_bytes(16)
@@ -226,17 +240,25 @@ class LanEncryptedServer:
                 raise TransportCryptoError("invalid request encoding") from exc
             if not isinstance(request, dict):
                 raise TransportCryptoError("invalid request object")
+            if self._stop.is_set() or self._expired():
+                raise TransportCryptoError("sharing stopped before response")
             try:
                 if purpose == PURPOSE_PAIR_CLAIM:
                     if set(request) != {"device_id", "base_url"}:
                         raise ValueError("pairing request fields not allowlisted")
-                    result = self.service.accept_pairing_by_hash(credential, request["device_id"], request["base_url"])
+                    result = self.service.accept_pairing_by_hash(
+                        credential, request["device_id"], request["base_url"], lan_transport=True
+                    )
                 else:
-                    if set(request) != {"request_id", "timestamp", "payload"}:
+                    required = {"request_id", "timestamp", "payload"}
+                    allowed = required | {"pull_obs_offset", "pull_live_offset"}
+                    if not required.issubset(set(request)) or not set(request).issubset(allowed):
                         raise ValueError("sync request fields not allowlisted")
                     pair = credential
                     result = self.service.receive_sync_push(
-                        pair["pair_id"], pair["pair_token"], request["request_id"], request["timestamp"], request["payload"]
+                        pair["pair_id"], pair["pair_token"], request["request_id"], request["timestamp"], request["payload"],
+                        pull_obs_offset=request.get("pull_obs_offset", 0),
+                        pull_live_offset=request.get("pull_live_offset", 0),
                     )
                 response = {"ok": True, "result": result}
             except Exception as exc:
@@ -253,6 +275,8 @@ class LanEncryptedServer:
         except (OSError, TransportCryptoError, ValueError, KeyError, UnicodeDecodeError):
             pass
         finally:
+            with self._connections_lock:
+                self._connections.discard(conn)
             try:
                 conn.close()
             except OSError:
@@ -303,13 +327,18 @@ def claim_pair_lan(base_url, code, device_id, own_base_url, timeout=5.0):
     )
 
 
-def push_sync_lan(base_url, pair_token, pair_id, request_id, timestamp, payload, timeout=5.0):
+def push_sync_lan(base_url, pair_token, pair_id, request_id, timestamp, payload, timeout=5.0, pull_obs_offset=0, pull_live_offset=0):
+    request = {"request_id": request_id, "timestamp": timestamp, "payload": payload}
+    if pull_obs_offset:
+        request["pull_obs_offset"] = int(pull_obs_offset)
+    if pull_live_offset:
+        request["pull_live_offset"] = int(pull_live_offset)
     return _lan_exchange(
         base_url,
         sync_auth_key(pair_token),
         PURPOSE_SYNC_PUSH,
         pair_id,
-        {"request_id": request_id, "timestamp": timestamp, "payload": payload},
+        request,
         timeout=timeout,
     )
 

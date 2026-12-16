@@ -334,7 +334,13 @@ class DigitalActogramService:
             "limit_ticks": limit_ticks,
         }
 
-    def set_consent(self, source_id, action, attestation=None):
+    def attest_sole_user(self, choice="sole"):
+        if choice != "sole":
+            raise ValueError("shared or family devices cannot be attested for sole-user collection")
+        self.store.attest_sole_user()
+        return self.store.attestation_state()
+
+    def set_consent(self, source_id, action):
         self.sync_sources()
         mapping = {
             "enable": "enabled",
@@ -346,7 +352,7 @@ class DigitalActogramService:
         }
         if action not in mapping:
             raise ValueError("unsupported consent action")
-        self.store.set_consent(source_id, mapping[action], attestation=attestation)
+        self.store.set_consent(source_id, mapping[action])
         return next(s for s in self.store.list_sources() if s["source_id"] == source_id)
 
     def refresh(self):
@@ -733,14 +739,20 @@ class DigitalActogramService:
             raise ValueError("invalid, expired or used pairing code")
         return self.accept_pairing_by_hash(_pair_code_hash(code), joiner_device_id, joiner_base_url)
 
-    def accept_pairing_by_hash(self, code_hash, joiner_device_id, joiner_base_url):
+    def accept_pairing_by_hash(self, code_hash, joiner_device_id, joiner_base_url, lan_transport=False):
         """Consume a verified invite hash (loopback HTTP or authenticated LAN transport) and create the pair."""
 
         if not isinstance(code_hash, str) or len(code_hash) != 64:
             raise ValueError("invalid pairing verifier")
         if not isinstance(joiner_device_id, str) or len(joiner_device_id) > 64 or not joiner_device_id.startswith("dev_"):
             raise ValueError("invalid peer device identifier")
-        joiner_base_url = validate_peer_base_url(joiner_base_url)
+        if lan_transport:
+            # LAN-origin pairing must never store a loopback peer URL, otherwise later sync would leak the pair token/history to localhost.
+            if not isinstance(joiner_base_url, str) or not joiner_base_url.startswith("wa-lan://"):
+                raise ValueError("LAN pairing requires a non-loopback encrypted wa-lan:// peer URL")
+            joiner_base_url = validate_lan_base_url(joiner_base_url)
+        else:
+            joiner_base_url = validate_peer_base_url(joiner_base_url)
         if joiner_device_id == self.store.device_id:
             raise ValueError("cannot pair a device with itself")
         now = self._clock()
@@ -767,6 +779,8 @@ class DigitalActogramService:
             raise ValueError("pairing URL and short code are required")
         normalised_code = code.strip().upper()
         if inviter_url.startswith("wa-lan://"):
+            if not own_lan_base_url:
+                raise ValueError("enable local-network sharing on this device too before joining a LAN invite")
             try:
                 data = claim_pair_lan(inviter_url, normalised_code, self.store.device_id, own_peer_base, timeout=self._peer_timeout)
             except LanRejected as exc:
@@ -805,8 +819,43 @@ class DigitalActogramService:
         sync_result = self.sync_peer(pair_id)
         return {"pair_id": pair_id, "sync": sync_result, "pairs": self._public_pairs()}
 
+    @staticmethod
+    def _imported_delta(imported):
+        return (
+            imported.get("observations_inserted", 0)
+            + imported.get("live_runs_inserted", 0)
+            + imported.get("live_runs_extended", 0)
+        )
+
+    def _sync_exchange_page(self, pair, page, pull_obs_offset, pull_live_offset):
+        request_id = secrets.token_hex(12)
+        timestamp = str(self._clock())
+        if str(pair["peer_base_url"]).startswith("wa-lan://"):
+            return push_sync_lan(
+                pair["peer_base_url"], pair["pair_token"], pair["pair_id"],
+                request_id, timestamp, page, timeout=max(self._peer_timeout, 20.0),
+                pull_obs_offset=pull_obs_offset, pull_live_offset=pull_live_offset,
+            )
+        body = json.dumps(page, separators=(",", ":")).encode("utf-8")
+        request = urllib.request.Request(
+            pair["peer_base_url"].rstrip("/") + "/api/sync/push",
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "X-WA-Pair-Id": pair["pair_id"],
+                "X-WA-Pair-Token": pair["pair_token"],
+                "X-WA-Request-Id": request_id,
+                "X-WA-Timestamp": timestamp,
+                "X-WA-Pull-Obs-Offset": str(pull_obs_offset),
+                "X-WA-Pull-Live-Offset": str(pull_live_offset),
+            },
+        )
+        with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
     def sync_peer(self, pair_id=None):
-        """Exchange allowlisted local-device payloads with paired peers; offline leaves local data intact."""
+        """Resumable bounded-page bidirectional sync; offline leaves local data intact and partial pages dedupe on retry."""
 
         if pair_id is not None:
             pair = self.store.get_pair(pair_id)
@@ -815,82 +864,92 @@ class DigitalActogramService:
             pairs = [pair]
         else:
             pairs = self.store.list_pairs()
-        local_payload = self.store.local_sync_payload()
         results = []
         for pair in pairs:
-            request_id = secrets.token_hex(12)
-            timestamp = str(self._clock())
-            exported_count = len(local_payload["observations"]) + len(local_payload["live_runs"])
-            try:
-                if str(pair["peer_base_url"]).startswith("wa-lan://"):
-                    reply = push_sync_lan(
-                        pair["peer_base_url"], pair["pair_token"], pair["pair_id"],
-                        request_id, timestamp, local_payload, timeout=self._peer_timeout,
-                    )
+            totals = self.store.local_sync_totals()
+            send_obs = send_live = 0
+            recv_obs = recv_live = 0
+            remote_obs_total = remote_live_total = None
+            imported_count = 0
+            exported_count = 0
+            aggregated = {
+                "observations_inserted": 0,
+                "observations_duplicates": 0,
+                "live_runs_inserted": 0,
+                "live_runs_duplicates": 0,
+                "live_runs_extended": 0,
+            }
+            final_status = "ok"
+            while True:
+                try:
+                    local_page = self.store.local_sync_page(send_obs, send_live)
+                    reply = self._sync_exchange_page(pair, {k: local_page[k] for k in ("device_id", "observations", "live_runs")}, recv_obs, recv_live)
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (401, 403):
+                        final_status = "auth_rejected"
+                    elif exc.code == 409:
+                        final_status = "replay_rejected"
+                    elif exc.code == 400:
+                        final_status = "peer_rejected"
+                    else:
+                        final_status = "peer_error"
+                    break
+                except LanRejected as exc:
+                    final_status = "replay_rejected" if str(exc) == "replayed" else ("auth_rejected" if str(exc) == "unauthorized" else "peer_rejected")
+                    break
+                except Exception:
+                    final_status = "offline"
+                    break
+                remote_payload = reply.get("payload") if isinstance(reply, dict) else None
+                if not isinstance(remote_payload, dict) or remote_payload.get("device_id") != pair["peer_device_id"]:
+                    final_status = "peer_mismatch"
+                    break
+                try:
+                    imported = self.store.import_sync_payload(remote_payload)
+                except ValueError:
+                    final_status = "peer_rejected"
+                    break
+                for key in aggregated:
+                    aggregated[key] += imported.get(key, 0)
+                imported_count += self._imported_delta(imported)
+                sent_obs = len(local_page["observations"])
+                sent_live = len(local_page["live_runs"])
+                got_obs = len(remote_payload.get("observations", []))
+                got_live = len(remote_payload.get("live_runs", []))
+                send_obs += sent_obs
+                send_live += sent_live
+                recv_obs += got_obs
+                recv_live += got_live
+                exported_count += sent_obs + sent_live
+                page_info = reply.get("page") if isinstance(reply, dict) else None
+                if isinstance(page_info, dict):
+                    remote_obs_total = int(page_info.get("obs_total", recv_obs))
+                    remote_live_total = int(page_info.get("live_total", recv_live))
                 else:
-                    body = json.dumps(local_payload, separators=(",", ":")).encode("utf-8")
-                    request = urllib.request.Request(
-                        pair["peer_base_url"].rstrip("/") + "/api/sync/push",
-                        data=body,
-                        method="POST",
-                        headers={
-                            "Content-Type": "application/json",
-                            "X-WA-Pair-Id": pair["pair_id"],
-                            "X-WA-Pair-Token": pair["pair_token"],
-                            "X-WA-Request-Id": request_id,
-                            "X-WA-Timestamp": timestamp,
-                        },
-                    )
-                    with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
-                        reply = json.loads(response.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                if exc.code in (401, 403):
-                    status = "auth_rejected"
-                elif exc.code == 409:
-                    status = "replay_rejected"
-                elif exc.code == 400:
-                    status = "peer_rejected"
-                else:
-                    status = "peer_error"
-                self.store.update_pair_sync(pair["pair_id"], status, at=self._clock())
-                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": status, "error_code": status})
-                continue
-            except LanRejected as exc:
-                status = "replay_rejected" if str(exc) == "replayed" else ("auth_rejected" if str(exc) == "unauthorized" else "peer_rejected")
-                self.store.update_pair_sync(pair["pair_id"], status, at=self._clock())
-                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": status, "error_code": status})
-                continue
-            except Exception:
-                self.store.update_pair_sync(pair["pair_id"], "offline", at=self._clock())
-                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": "offline", "error_code": "offline"})
-                continue
-            remote_payload = reply.get("payload") if isinstance(reply, dict) else None
-            if not isinstance(remote_payload, dict) or remote_payload.get("device_id") != pair["peer_device_id"]:
-                self.store.update_pair_sync(pair["pair_id"], "peer_mismatch", at=self._clock())
-                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": "peer_mismatch", "error_code": "peer_mismatch"})
-                continue
-            try:
-                imported = self.store.import_sync_payload(remote_payload)
-            except ValueError:
-                self.store.update_pair_sync(pair["pair_id"], "peer_rejected", at=self._clock())
-                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": "peer_rejected", "error_code": "peer_rejected"})
-                continue
-            imported_count = imported["observations_inserted"] + imported["live_runs_inserted"]
-            self.store.update_pair_sync(pair["pair_id"], "ok", imported=imported_count, exported=exported_count, at=self._clock())
+                    remote_obs_total = recv_obs if got_obs == 0 else max(remote_obs_total or 0, recv_obs)
+                    remote_live_total = recv_live if got_live == 0 else max(remote_live_total or 0, recv_live)
+                local_done = send_obs >= totals["observations"] and send_live >= totals["live_runs"]
+                remote_done = recv_obs >= remote_obs_total and recv_live >= remote_live_total
+                if local_done and remote_done:
+                    break
+                if sent_obs == 0 and sent_live == 0 and got_obs == 0 and got_live == 0:
+                    break
+            self.store.update_pair_sync(pair["pair_id"], final_status, imported=imported_count, exported=exported_count, at=self._clock())
             results.append(
                 {
                     "pair_id": pair["pair_id"],
                     "peer_label": pair["peer_label"],
-                    "status": "ok",
+                    "status": final_status,
+                    "error_code": final_status if final_status != "ok" else None,
                     "imported": imported_count,
                     "exported": exported_count,
-                    "details": imported,
+                    "details": aggregated,
                 }
             )
         return {"results": results, "pairs": self._public_pairs(), "paired_devices": self.store.device_summaries()}
 
-    def receive_sync_push(self, pair_id, pair_token, request_id, timestamp, payload):
-        """Authenticate an incoming peer push, reject replays, validate allowlist and return local payload."""
+    def receive_sync_push(self, pair_id, pair_token, request_id, timestamp, payload, pull_obs_offset=0, pull_live_offset=0):
+        """Authenticate an incoming bounded page, reject replays, validate allowlist and return a bounded local page."""
 
         if not isinstance(pair_id, str) or not isinstance(pair_token, str):
             raise PairAuthError("missing pairing credentials")
@@ -911,19 +970,25 @@ class DigitalActogramService:
         if not isinstance(payload, dict) or payload.get("device_id") != pair["peer_device_id"]:
             raise ValueError("sync device does not match paired peer")
         imported = self.store.import_sync_payload(payload)
-        local_payload = self.store.local_sync_payload()
-        exported_count = len(local_payload["observations"]) + len(local_payload["live_runs"])
+        local_page = self.store.local_sync_page(pull_obs_offset, pull_live_offset)
+        page_payload = {
+            "device_id": local_page["device_id"],
+            "observations": local_page["observations"],
+            "live_runs": local_page["live_runs"],
+        }
+        exported_count = len(page_payload["observations"]) + len(page_payload["live_runs"])
         self.store.update_pair_sync(
             pair_id,
             "ok",
-            imported=imported["observations_inserted"] + imported["live_runs_inserted"],
+            imported=self._imported_delta(imported),
             exported=exported_count,
             at=now,
         )
         return {
             "device_id": self.store.device_id,
             "imported": imported,
-            "payload": local_payload,
+            "payload": page_payload,
+            "page": local_page["page"],
         }
 
     def export(self, fmt="json"):

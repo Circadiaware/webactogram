@@ -29,6 +29,10 @@ def test_android_manifest_is_offline_usage_access_only_and_no_internet():
     assert "android:minSdkVersion=\"28\"" in manifest and "android:targetSdkVersion=\"35\"" in manifest
     assert manifest.count("<activity") == 1 and manifest.count("<service") == 0 and manifest.count("<receiver") == 0
     assert 'android:exported="true"' in manifest and "android.intent.category.LAUNCHER" in manifest
+    assert 'android:debuggable="true"' in manifest
+    assert 'android:name="org.webactogram.mobile.MainActivity"' in manifest
+    java_dir = ROOT / "mobile" / "android" / "src" / "org" / "webactogram" / "mobile"
+    assert "class MainActivity" in (java_dir / "MainActivity.java").read_text(encoding="utf-8")
 
 
 def test_android_java_sources_are_framework_only_and_never_read_content_or_event_identities():
@@ -94,12 +98,16 @@ def test_personal_and_participant_mobile_assets_are_separately_generated_and_par
         assert token in p_blob
 
 
-def test_ios_source_project_adds_statements_are_negative_only_and_static_contract_matches():
+def test_ios_source_project_adds_statements_are_negative_only_and_static_contract_matches(tmp_path):
     ios = ROOT / "mobile" / "ios" / "WebActogram"
-    for name in ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift", "Info.plist"):
+    for name in ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift", "Info.plist", "InfoParticipant.plist"):
         assert (ios / name).is_file(), name
-    assert (ROOT / "mobile" / "ios" / "WebActogram.xcodeproj" / "project.pbxproj").is_file()
-    assert (ROOT / "mobile" / "ios" / "project.yml").is_file()
+    project_yml = (ROOT / "mobile" / "ios" / "project.yml").read_text(encoding="utf-8")
+    assert "WebActogramPersonal:" in project_yml and "WebActogramParticipant:" in project_yml
+    assert "schemes:" in project_yml and "WebActogramPersonal:" in project_yml
+    assert "PersonalWeb" in project_yml and "ParticipantWeb" in project_yml
+    assert project_yml.count("verify_ios_edition.py") == 2
+    assert "preBuildScripts:" in project_yml
     swift = "\n".join((ios / name).read_text(encoding="utf-8") for name in ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift"))
     for method in ("getState", "attestSoleUser", "setConsent", "openUsageAccessSettings", "refreshSource", "recordInAppTimestamp", "getObservationsBetween", "exportObservations", "saveExport"):
         assert '"' + method + '"' in swift, method
@@ -108,11 +116,36 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     assert "import HealthKit" not in swift and "import FamilyControls" not in swift and "import DeviceActivity" not in swift
     assert "HKHealthStore" not in swift and "DeviceActivityCenter" not in swift and "AuthorizationCenter" not in swift
     plist = (ios / "Info.plist").read_text(encoding="utf-8")
+    participant_plist = (ios / "InfoParticipant.plist").read_text(encoding="utf-8")
     assert "UIFileSharingEnabled" in plist and "LSSupportsOpeningDocumentsInPlace" in plist and "WebActogramEdition" in plist
-    assert "NSHealth" not in plist and "com.apple.developer.family-controls" not in plist
+    assert "<string>personal</string>" in plist and "<string>PersonalWeb</string>" in plist
+    assert "<string>participant</string>" in participant_plist and "<string>ParticipantWeb</string>" in participant_plist
+    assert "import HealthKit" not in plist and "NSHealth" not in plist and "com.apple.developer.family-controls" not in plist
     store = (ios / "ObservationStore.swift").read_text(encoding="utf-8")
     assert "ios:in_app:foreground" in store and "foreground-only" in store.lower() and "device-wide" in store.lower()
-    assert "DeviceActivityData is not claimed" not in store  # accurate honest limitation copied in UI/README, not an implementation claim
+    # Corrupt/unreadable store must be quarantined and writes fail closed; save errors must surface, not be swallowed.
+    assert "actogram.unreadable-" in store and "moveItem(at: fileURL, to: quarantine)" in store
+    assert "storageError" in store and "write_blocked" in store and "private func save() throws" in store
+    assert "try? raw.write" not in store and "if let raw = try? encoder.encode" not in store
+    assert store.count("do { try save() } catch { data = previous; throw error }") >= 2
+    # Build-phase script enforces asset/plist edition match and participant token exclusion.
+    sys.path.insert(0, str(ROOT / "mobile" / "tools"))
+    from verify_ios_edition import verify
+    personal_web = build_mobile_edition("personal", tmp_path / "PersonalWeb")
+    participant_web = build_mobile_edition("participant", tmp_path / "ParticipantWeb")
+    assert verify("personal", personal_web, ios / "Info.plist") is True
+    assert verify("participant", participant_web, ios / "InfoParticipant.plist") is True
+    with pytest.raises(RuntimeError):
+        verify("participant", personal_web, ios / "InfoParticipant.plist")
+    with pytest.raises(RuntimeError):
+        verify("personal", participant_web, ios / "Info.plist")
+    tampered = tmp_path / "TamperedWeb"
+    tampered.mkdir()
+    for item in participant_web.iterdir():
+        (tampered / item.name).write_text(item.read_text(encoding="utf-8"), encoding="utf-8")
+    (tampered / "app.js").write_text((tampered / "app.js").read_text(encoding="utf-8") + "\n// research\n", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        verify("participant", tampered, ios / "InfoParticipant.plist")
     readme = (ROOT / "mobile" / "README.md").read_text(encoding="utf-8")
     assert "uncompiled and unverified" in readme.lower() and "no xcode/swift toolchain" in readme.lower()
     assert "not implemented" in readme.lower() and "wa-lan://" in readme

@@ -30,6 +30,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (BuildConfig.DEBUG) {
+            // Debug APKs only: enables local WebView inspection; release variants must set DEBUG=false.
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
         assetMime.put("index.html", "text/html");
         assetMime.put("app.js", "application/javascript");
         assetMime.put("r1a.css", "text/css");
