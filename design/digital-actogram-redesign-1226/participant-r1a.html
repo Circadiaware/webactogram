@@ -1,0 +1,2515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebActogram — Participant share preview R1</title>
+<style>
+/* WebActogram preview r1 — shared instrument styles (standalone, no network) */
+:root{
+  --paper:#F2EEE5; --paper-2:#FAF7F0; --paper-3:#F7F3EA;
+  --ink:#13201D; --ink-2:#33433F; --muted:#5F6D67; --faint:#8D968F;
+  --rule:#CFC8B8; --rule-strong:#A8A391;
+  --teal:#0C6B63; --teal-deep:#074D47; --teal-bright:#13857B; --teal-soft:#D9EBE5;
+  --coral:#CE522B; --coral-deep:#9B3A19; --coral-soft:#F7DED3;
+  --ochre:#9A6A12; --ochre-soft:#F3E7CD;
+  --slate:#5E6A6D; --quiet:#E8E3D6; --quiet-2:#DED8C9;
+  --lab:#111B19; --lab-ink:#EDE7D8; --lab-muted:#9FA9A2;
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --mono:"Cascadia Mono","Cascadia Code",Consolas,"SFMono-Regular","Liberation Mono",Menlo,monospace;
+  --shadow:0 1px 0 rgba(19,32,29,.05),0 14px 34px -24px rgba(19,32,29,.35);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;
+  background:
+    radial-gradient(900px 420px at 88% -8%,rgba(12,107,99,.09),transparent 65%),
+    radial-gradient(760px 440px at -10% 22%,rgba(206,82,43,.06),transparent 62%),
+    repeating-linear-gradient(0deg,rgba(19,32,29,.022) 0 1px,transparent 1px 4px);}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.48}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:4px}
+::selection{background:var(--teal);color:#fff}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.eyebrow{margin:0 0 6px;font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.serif{font-family:var(--serif)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+[hidden]{display:none !important}
+
+/* ---------- Lab strip (outside the product surface) ---------- */
+.lab-strip{position:relative;z-index:40;background:var(--lab);color:var(--lab-ink);border-bottom:1px solid #26332F;font-family:var(--mono);font-size:10.5px;letter-spacing:.045em;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 22px;min-height:38px;flex-wrap:wrap}
+.lab-brand{display:flex;align-items:center;gap:9px;min-width:0;line-height:1.35}
+.lab-pulse{width:7px;height:7px;border-radius:50%;background:#3CC7A9;box-shadow:0 0 0 3px rgba(60,199,169,.16);flex:none;animation:pulse 2.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.86)}}
+.lab-brand strong{font-weight:700;letter-spacing:.14em;color:#fff}
+.lab-brand .sep{color:#58675F}
+.lab-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lab-clock{color:#C9D2CB;white-space:nowrap}
+.lab-btn{background:transparent;border:1px solid #3A4A43;color:#E7E2D5;border-radius:999px;padding:4px 11px;font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;transition:background .18s,border-color .18s,color .18s}
+.lab-btn:hover{background:#1E2B27;border-color:#5A6C64}
+.lab-btn[aria-expanded="true"]{background:#23332E;border-color:#6B8076;color:#fff}
+.demo-drawer{position:relative;z-index:35;background:#17231F;color:#E7E2D5;border-bottom:1px solid #2A3A34;padding:14px 22px 16px}
+.demo-drawer-inner{max-width:1280px;margin:0 auto;display:flex;gap:22px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.demo-copy{max-width:440px}
+.demo-copy h2{margin:0 0 4px;font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#8FD4C5}
+.demo-copy p{margin:0;color:#B9C4BD;font-size:12.5px;line-height:1.55}
+.demo-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.demo-chip{border:1px solid #40534B;background:#1F2E29;color:#F2EDE1;border-radius:9px;padding:7px 12px;font-size:12px;display:inline-flex;align-items:center;gap:7px;transition:background .18s,transform .12s,border-color .18s}
+.demo-chip:hover:not(:disabled){background:#2A3D36;border-color:#6F867B}
+.demo-chip:active:not(:disabled){transform:translateY(1px)}
+.demo-chip small{font-family:var(--mono);font-size:9.5px;letter-spacing:.07em;color:#91A097;text-transform:uppercase}
+.demo-chip.sim{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em}
+.demo-hint{width:100%;color:#93A199;font-size:11.5px;margin-top:2px}
+
+/* ---------- Instrument shell ---------- */
+.instrument{max-width:1400px;margin:0 auto;padding:0 24px 44px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 0 14px;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.brand-mark{width:38px;height:38px;flex:none;border-radius:10px;display:block;box-shadow:0 1px 0 rgba(0,0,0,.15)}
+.brand-text{display:flex;flex-direction:column;line-height:1.05}
+.brand-name{font-family:var(--serif);font-weight:700;font-size:23px;letter-spacing:-.015em}
+.brand-sub{font-family:var(--mono);font-size:9.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+.topbar-status{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex:1 1 auto;justify-content:center}
+.status-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--rule);background:rgba(250,247,240,.72);border-radius:999px;padding:4px 10px;font-family:var(--mono);font-size:10px;letter-spacing:.045em;color:var(--ink-2);white-space:nowrap}
+.status-pill .dot{width:6px;height:6px;border-radius:50%;background:var(--teal);flex:none}
+.status-pill.warn .dot{background:var(--ochre)}
+.status-pill.off .dot{background:var(--slate);opacity:.65}
+.status-pill.synth{border-style:dashed;color:var(--muted)}
+.topbar-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.btn{appearance:none;border:1px solid var(--rule-strong);background:var(--paper-2);color:var(--ink);border-radius:9px;padding:8px 13px;font-size:13px;font-weight:600;line-height:1.2;display:inline-flex;align-items:center;gap:7px;transition:background .18s,border-color .18s,transform .12s,box-shadow .18s;white-space:nowrap}
+.btn:hover:not(:disabled){background:#fff;border-color:var(--ink-2);box-shadow:0 2px 8px -4px rgba(19,32,29,.3)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn.primary{background:var(--ink);color:#F7F3E8;border-color:var(--ink)}
+.btn.primary:hover:not(:disabled){background:#22332E;border-color:#22332E}
+.btn.accent{background:var(--teal);color:#F8F5EC;border-color:var(--teal-deep)}
+.btn.accent:hover:not(:disabled){background:var(--teal-deep);border-color:var(--teal-deep)}
+.btn.ghost{background:transparent;border-color:var(--rule)}
+.btn.ghost:hover:not(:disabled){background:rgba(250,247,240,.85)}
+.btn.small{padding:6px 10px;font-size:12px;border-radius:8px}
+.btn.attention{position:relative}
+.btn.attention::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--coral);border:2px solid var(--paper)}
+.icon{width:14px;height:14px;flex:none;display:inline-block;vertical-align:-2px}
+
+/* ---------- Banners ---------- */
+.review-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:14px 0 0;padding:10px 14px;border:1px solid #D9CBA8;background:linear-gradient(90deg,rgba(243,231,205,.85),rgba(250,247,240,.7));border-radius:11px;font-size:12.5px;flex-wrap:wrap}
+.review-banner strong{font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;margin-right:6px}
+.review-banner .banner-actions{display:flex;gap:7px;align-items:center}
+
+/* ---------- Atlas section ---------- */
+.atlas{margin-top:22px}
+.atlas-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:14px}
+.atlas-title{margin:0;font-family:var(--serif);font-size:clamp(28px,3.1vw,40px);font-weight:700;letter-spacing:-.022em;line-height:1.05}
+.atlas-title em{font-style:italic;font-weight:400;color:var(--teal-deep)}
+.atlas-sub{margin:7px 0 0;color:var(--muted);font-size:13px;max-width:620px}
+.atlas-readout{text-align:right;display:flex;flex-direction:column;gap:3px;align-items:flex-end}
+.readout-main{font-family:var(--mono);font-size:12px;letter-spacing:.02em;color:var(--ink);display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.readout-main strong{font-size:19px;font-weight:700;letter-spacing:-.02em}
+.readout-sub{font-size:11.5px;color:var(--muted);max-width:440px}
+.toolbar{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;padding:10px 0 10px;border-top:1px solid var(--rule)}
+.tool-group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.tool-label{font-family:var(--mono);font-size:9.5px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin-right:1px}
+.seg{display:inline-flex;align-items:center;background:rgba(250,247,240,.7);border:1px solid var(--rule);border-radius:9px;padding:2px;gap:1px}
+.seg button{appearance:none;border:0;background:transparent;color:var(--ink-2);border-radius:7px;padding:5px 9px;font-family:var(--mono);font-size:10.5px;letter-spacing:.02em;white-space:nowrap;transition:background .16s,color .16s;display:inline-flex;align-items:center;gap:5px}
+.seg button:hover:not(:disabled){background:rgba(19,32,29,.06)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#F8F4EA;box-shadow:0 1px 2px rgba(0,0,0,.16)}
+.seg button .swatch-dot{width:7px;height:7px;border-radius:2px;flex:none}
+.date-fields{display:flex;align-items:center;gap:5px}
+.date-input,select.input{appearance:none;border:1px solid var(--rule);background:var(--paper-2);border-radius:8px;padding:5px 7px;font-family:var(--mono);font-size:10.5px;color:var(--ink);line-height:1.25}
+.date-input{width:112px}
+.date-fields span{color:var(--faint);font-family:var(--mono);font-size:10px}
+.legend{display:flex;align-items:center;gap:8px 17px;flex-wrap:wrap;padding:3px 0 12px;font-size:11.5px;color:var(--ink-2)}
+.legend-item{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;line-height:1.3}
+.legend-item strong{font-weight:600;color:var(--ink)}
+.legend-item .muted{color:var(--muted)}
+.sw{width:22px;height:12px;flex:none;border-radius:3px;display:inline-block;position:relative;overflow:hidden;border:1px solid rgba(19,32,29,.12)}
+.sw-hero{display:inline-flex;flex-direction:column;gap:1px;padding:1px;background:transparent;border-color:transparent}
+.sw-hero i{display:block;flex:1;border-radius:2px}
+.sw-hero .top{background:linear-gradient(180deg,var(--teal-bright),var(--teal))}
+.sw-hero .bot{background-color:var(--coral);background-image:radial-gradient(circle at 2px 2px,rgba(255,247,240,.95) .8px,transparent 1px);background-size:4px 4px}
+.sw-pc{background:linear-gradient(180deg,var(--teal-bright),var(--teal-deep))}
+.sw-pc::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:1.5px;transform:translate(-50%,-50%);background:rgba(255,255,255,.94);border-radius:2px}
+.sw-phone{background-color:var(--coral);background-image:radial-gradient(circle at 2px 2px,rgba(255,247,240,.95) .9px,transparent 1.05px);background-size:5px 5px}
+.sw-quiet{background:var(--quiet);border-color:rgba(19,32,29,.12)}
+.sw-quiet::after{content:"";position:absolute;left:50%;top:50%;width:2px;height:2px;border-radius:50%;background:rgba(19,32,29,.25);transform:translate(-50%,-50%)}
+.sw-missing{background:repeating-linear-gradient(135deg,rgba(72,84,83,.62) 0 1px,transparent 1px 4px),#D8D4C9;border-color:rgba(72,84,83,.25)}
+.sw-proxy{background:#F3EDDF;border:1px dashed var(--ochre)}
+.sw-proxy::after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;border-radius:50%;border:1.5px solid var(--ochre);transform:translate(-50%,-50%)}
+.sw-both{background:linear-gradient(180deg,var(--teal) 0 45%,transparent 45% 55%,var(--coral) 55% 100%);border-color:rgba(19,32,29,.18)}
+.sw-hyp{background:rgba(154,106,18,.17);border:1px dashed rgba(116,78,10,.65)}
+
+.plot-shell{position:relative;background:linear-gradient(180deg,rgba(252,249,242,.95),rgba(248,244,235,.86));border:1px solid var(--rule);border-radius:14px;padding:13px 16px 12px;box-shadow:var(--shadow)}
+.plot-shell::before,.plot-shell::after{content:"";position:absolute;width:9px;height:9px;pointer-events:none;border-color:var(--rule-strong);border-style:solid;opacity:.75}
+.plot-shell::before{left:5px;top:5px;border-width:1px 0 0 1px}
+.plot-shell::after{right:5px;bottom:5px;border-width:0 1px 1px 0}
+.plot-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap}
+.plot-caption{font-family:var(--mono);font-size:10.5px;letter-spacing:.025em;color:var(--ink-2);display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.plot-caption b{font-weight:700;color:var(--ink)}
+.plot-caption .sep{color:var(--faint)}
+.plot-badge{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;border:1px solid var(--rule);border-radius:999px;padding:2px 8px;color:var(--muted)}
+.plot-badge.ochre{border-color:#D7BD87;background:var(--ochre-soft);color:#6F4C0B}
+.grid-scroll{overflow-x:auto;overflow-y:hidden;margin:0 -2px;padding:0 2px 4px;scrollbar-color:var(--rule-strong) transparent;scrollbar-width:thin}
+.actogram-inner{--cols:48;min-width:calc(46px + (var(--cols) * 5.4px));padding-bottom:2px}
+.ruler-row{display:grid;grid-template-columns:74px minmax(0,1fr);align-items:end;gap:8px;margin-bottom:5px}
+.ruler{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:0;position:relative;height:17px}
+.ruler span{font-family:var(--mono);font-size:9.5px;letter-spacing:.03em;color:var(--muted);border-left:1px solid var(--rule);padding-left:4px;line-height:1;white-space:nowrap}
+.ruler span.wrap-label{color:var(--ink);font-weight:700;border-left-color:var(--ink-2)}
+.ruler .ruler-end{position:absolute;right:0;top:0;color:var(--muted);font-family:var(--mono);font-size:9.5px;transform:translateX(45%);border:0;padding:0}
+.day-row{display:grid;grid-template-columns:74px minmax(0,1fr);align-items:center;gap:8px;margin-bottom:2px}
+.day-row.week-start{margin-top:7px;padding-top:4px;border-top:1px dashed var(--rule)}
+.day-row.week-start:first-child{margin-top:0;padding-top:0;border-top:0}
+.day-label{display:flex;align-items:baseline;gap:5px;font-family:var(--mono);font-size:10px;line-height:1;white-space:nowrap;color:var(--ink-2);overflow:hidden}
+.day-label .dow{color:var(--muted);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.day-label .dt{font-weight:600;letter-spacing:-.01em}
+.day-label .mon{font-weight:400;color:var(--muted);font-size:9.5px}
+.day-label .today-tag{font-size:8px;letter-spacing:.07em;color:var(--coral-deep);border:1px solid rgba(206,82,43,.35);border-radius:4px;padding:1px 3px;margin-left:1px}
+.day-row.proxy-day .day-label .dow,.day-row.proxy-day .day-label .dt{color:#7A5A18}
+.day-row.proxy-day .day-label .dt{font-style:italic}
+.day-row.today-row .day-label .dt{color:var(--coral-deep)}
+.day-row.today-row .day-label .dow{color:var(--coral-deep)}
+.row-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:1px;position:relative}
+.cell{appearance:none;border:0;padding:1px;margin:0;background:transparent;height:16px;min-width:0;border-radius:2px;display:flex;flex-direction:column;gap:1px;position:relative;transition:transform .08s ease,filter .12s ease;touch-action:manipulation}
+.cell:hover:not(:disabled){filter:brightness(.93);z-index:2}
+.cell:focus-visible{outline:2px solid var(--ink);outline-offset:1px;z-index:3}
+.cell.selected{outline:2px solid var(--ink);outline-offset:1px;border-radius:3px;z-index:4;background:rgba(255,255,255,.45)}
+.cell.selected::after{content:"";position:absolute;inset:-3px;border:1px solid rgba(250,247,240,.9);border-radius:5px;pointer-events:none}
+.cell.solo .lane{flex:1}
+.cell:disabled{cursor:default;opacity:.55}
+.cell.proxy-cell{background:rgba(243,237,223,.55)}
+.cell.unobserved-cell{background:rgba(226,221,209,.25)}
+.cell.wrap-midnight{box-shadow:-1px 0 0 0 var(--ink-2)}
+.lane{display:block;flex:1;min-height:2px;border-radius:2px;position:relative;overflow:hidden}
+.lane.solo-lane{flex:1}
+.lane.st-quiet{background:var(--quiet)}
+.lane.st-quiet::after{content:"";position:absolute;left:50%;top:50%;width:2px;height:2px;border-radius:50%;background:rgba(19,32,29,.22);transform:translate(-50%,-50%)}
+.lane.st-missing{background:repeating-linear-gradient(135deg,rgba(64,77,76,.6) 0 1px,transparent 1px 4px),#D8D4C8}
+.lane.st-future{background:rgba(232,227,214,.45);border:1px dotted rgba(95,109,103,.35)}
+.lane.st-unobserved{background:repeating-linear-gradient(135deg,rgba(95,109,103,.28) 0 1px,transparent 1px 5px),#E5E0D4}
+.lane.st-proxy{background:rgba(243,237,223,.7)}
+.lane.st-proxy::after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;border-radius:50%;border:1.5px solid var(--ochre);transform:translate(-50%,-50%);background:rgba(250,247,240,.7)}
+.lane.st-none{background:transparent}
+.lane.st-none::after{content:"";position:absolute;left:10%;right:10%;top:50%;border-top:1px dotted rgba(154,106,18,.3)}
+.lane.st-input.lane-primary{background:linear-gradient(180deg,var(--teal-bright),var(--teal) 55%,var(--teal-deep))}
+.lane.st-input.lane-primary::after{content:"";position:absolute;left:50%;top:50%;width:34%;max-width:8px;height:1.5px;border-radius:2px;background:rgba(255,255,255,.94);transform:translate(-50%,-50%)}
+.lane.st-input.lane-peer{background-color:var(--coral);background-image:radial-gradient(circle at 2px 2px,rgba(255,247,240,.95) .9px,transparent 1.05px);background-size:5px 5px;box-shadow:inset 0 0 0 1px rgba(126,42,14,.28)}
+.cell.partial .lane.st-quiet::before,.cell.partial .lane.st-input::before{content:"";position:absolute;right:0;top:0;border-style:solid;border-width:0 4px 4px 0;border-color:transparent rgba(250,247,240,.92) transparent transparent;z-index:1}
+.cell .visually-hidden-label{display:none}
+.plot-foot{margin:8px 2px 0;font-size:11.5px;line-height:1.5;color:var(--muted);max-width:1040px}
+.plot-foot strong{color:var(--ink-2);font-weight:600}
+.plot-proxy-note{margin-top:7px;display:flex;align-items:center;gap:8px;font-size:12px;color:#6C4C10;background:rgba(243,231,205,.65);border:1px dashed #D4BA87;border-radius:9px;padding:7px 10px}
+.plot-proxy-note button{margin-left:auto}
+
+/* ---------- Lower ledge ---------- */
+.ledge{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-top:16px;align-items:stretch}
+.panel{background:rgba(250,247,240,.78);border:1px solid var(--rule);border-radius:14px;padding:16px 18px;box-shadow:0 1px 0 rgba(19,32,29,.03)}
+.panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.panel-title{margin:0;font-family:var(--serif);font-size:21px;font-weight:700;letter-spacing:-.012em;line-height:1.2}
+.panel-kicker{font-family:var(--mono);font-size:9.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+.panel-note{font-size:12px;color:var(--muted);line-height:1.5}
+.chip{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:9.5px;letter-spacing:.045em;text-transform:uppercase;border:1px solid var(--rule);border-radius:999px;padding:2px 8px;color:var(--ink-2);white-space:nowrap;line-height:1.5}
+.chip.teal{border-color:rgba(12,107,99,.35);background:var(--teal-soft);color:var(--teal-deep)}
+.chip.coral{border-color:rgba(206,82,43,.35);background:var(--coral-soft);color:var(--coral-deep)}
+.chip.ochre{border-color:#D7BD87;background:var(--ochre-soft);color:#6F4C0B}
+.chip.ghost{background:transparent;color:var(--muted);border-style:dashed}
+.chip.dark{background:var(--ink);color:#F7F3E8;border-color:var(--ink)}
+
+/* Inspector */
+.insp-date{font-family:var(--serif);font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.12}
+.insp-clock{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.insp-clock .utc{color:var(--muted)}
+.insp-rule{height:1px;background:var(--rule);margin:11px 0 10px}
+.insp-row{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:9px;align-items:start;padding:8px 0;border-top:1px solid rgba(207,200,184,.65)}
+.insp-row:first-of-type{border-top:0;padding-top:2px}
+.insp-mark{width:11px;height:11px;border-radius:3px;margin-top:3px;position:relative;overflow:hidden;border:1px solid rgba(19,32,29,.16)}
+.insp-mark.teal{background:linear-gradient(180deg,var(--teal-bright),var(--teal-deep))}
+.insp-mark.coral{background:var(--coral)}
+.insp-src{font-size:13px;font-weight:650;line-height:1.3;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.insp-src small{font-weight:400;color:var(--muted);font-family:var(--mono);font-size:10px}
+.insp-detail{font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
+.insp-detail b{color:var(--ink-2);font-weight:600}
+.insp-row.missing-row .insp-mark{background:repeating-linear-gradient(135deg,rgba(64,77,76,.6) 0 1px,transparent 1px 4px),#D8D4C8}
+.inspector-foot{margin-top:10px;padding:9px 11px;border-radius:9px;background:rgba(19,32,29,.045);font-size:12px;line-height:1.48;color:var(--ink-2);display:flex;gap:8px;align-items:flex-start}
+.inspector-foot .mini-ico{flex:none;margin-top:2px}
+.inspector-foot.warn{background:rgba(243,231,205,.7);color:#5D420D;border:1px dashed #D6BC88}
+
+/* Link & capture */
+.link-empty{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:10px 0 4px}
+.link-empty p{margin:0;color:var(--muted);font-size:13px;max-width:310px}
+.device-list{display:flex;flex-direction:column;gap:8px;margin-top:2px}
+.device-row{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:9px;align-items:center;padding:8px 10px;border:1px solid var(--rule);border-radius:10px;background:rgba(255,253,247,.6)}
+.device-limit{grid-column:1 / -1;display:flex;gap:5px;flex-wrap:wrap;padding-top:6px;margin-top:1px;border-top:1px dashed rgba(207,200,184,.75);font-size:11px;line-height:1.48;color:var(--muted)}
+.device-limit b{color:var(--ink-2);font-weight:600}
+.device-dot{width:10px;height:10px;border-radius:3px}
+.device-dot.teal{background:linear-gradient(180deg,var(--teal-bright),var(--teal-deep))}
+.device-dot.coral{background:radial-gradient(circle at 2px 2px,rgba(255,247,240,.95) .8px,transparent 1px),var(--coral);background-size:4px 4px}
+.device-name{font-size:13px;font-weight:650;line-height:1.3}
+.device-name small{font-family:var(--mono);font-size:9.5px;font-weight:400;color:var(--muted);margin-left:5px;letter-spacing:.03em}
+.device-sub{font-size:11.5px;color:var(--muted);margin-top:1px;line-height:1.35}
+.device-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.rec-toggle{appearance:none;border:1px solid var(--rule-strong);background:var(--paper-2);border-radius:8px;padding:5px 9px;font-family:var(--mono);font-size:10px;letter-spacing:.02em;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.rec-toggle:hover{background:#fff}
+.rec-toggle .rec-ico{width:7px;height:7px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 2px rgba(12,107,99,.15)}
+.rec-toggle.paused .rec-ico{background:var(--ochre);border-radius:2px;box-shadow:none}
+.link-controls{margin-top:10px;padding-top:10px;border-top:1px solid var(--rule);display:flex;flex-direction:column;gap:9px}
+.sim-strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sim-label{font-family:var(--mono);font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-right:2px}
+.sim-btn{appearance:none;border:1px dashed var(--rule-strong);background:transparent;color:var(--ink-2);border-radius:8px;padding:4px 8px;font-family:var(--mono);font-size:10px;letter-spacing:.01em;display:inline-flex;align-items:center;gap:5px}
+.sim-btn:hover:not(:disabled){background:rgba(250,247,240,.9);border-color:var(--ink-2)}
+.queue-readout{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11.5px;color:var(--muted)}
+.queue-pill{font-family:var(--mono);font-size:10px;border-radius:6px;padding:2px 6px;background:rgba(19,32,29,.055);color:var(--ink-2)}
+.queue-pill.hot{background:var(--ochre-soft);color:#6F4C0B;border:1px solid #D7BD87}
+.link-meta{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:11.5px;color:var(--muted)}
+.link-meta label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.link-meta select{padding:3px 6px;font-size:10px}
+.never-strip{margin-top:10px;font-family:var(--mono);font-size:9.5px;letter-spacing:.015em;line-height:1.55;color:var(--muted);border-left:2px solid var(--rule-strong);padding-left:8px}
+.never-strip b{color:var(--ink-2);font-weight:600}
+
+/* Sampling tape */
+.tape-panel{margin-top:16px}
+.tape-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+.tape-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tape-controls select{max-width:100%}
+.tape-rows{display:flex;flex-direction:column;gap:10px;margin-top:6px}
+.tape-row{display:grid;grid-template-columns:188px minmax(0,1fr);gap:12px;align-items:center}
+.tape-src{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tape-src .nm{font-size:12.5px;font-weight:650;display:flex;align-items:center;gap:7px}
+.tape-src .meta{font-family:var(--mono);font-size:9.5px;color:var(--muted);letter-spacing:.02em}
+.tape-track-wrap{min-width:0}
+.tape-track{display:grid;grid-template-columns:repeat(var(--polls,72),minmax(0,1fr));gap:1px;height:22px;background:rgba(19,32,29,.08);padding:2px;border-radius:5px;overflow:hidden}
+.poll{display:block;height:100%;border-radius:1px;min-width:0;position:relative}
+.poll.quiet{background:var(--quiet)}
+.poll.input.p-primary{background:linear-gradient(180deg,var(--teal-bright),var(--teal-deep))}
+.poll.input.p-peer{background-color:var(--coral);background-image:radial-gradient(circle at 1.5px 1.5px,rgba(255,247,240,.95) .6px,transparent .9px);background-size:4px 4px}
+.poll.missing{background:repeating-linear-gradient(135deg,rgba(64,77,76,.56) 0 1px,transparent 1px 3px),#D8D4C8}
+.poll.future{background:rgba(232,227,214,.4);border:1px dotted rgba(95,109,103,.35)}
+.tape-axis{display:grid;grid-template-columns:repeat(var(--ticks,7),minmax(0,1fr));margin-top:3px;font-family:var(--mono);font-size:9px;color:var(--muted)}
+.tape-axis span{border-left:1px solid var(--rule);padding-left:3px;line-height:1.2;white-space:nowrap}
+.tape-runs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.run-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--rule);background:rgba(255,253,247,.65);border-radius:7px;padding:3px 8px;font-family:var(--mono);font-size:10px;color:var(--ink-2);line-height:1.4;max-width:100%}
+.run-pill b{font-weight:650;color:var(--ink)}
+.run-pill.teal{border-color:rgba(12,107,99,.3)}
+.run-pill.coral{border-color:rgba(206,82,43,.3)}
+.run-pill.gap{border-style:dashed;color:var(--muted);background:transparent}
+.tape-fields{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--rule);font-size:11.5px;color:var(--muted);line-height:1.65}
+.field-chips{display:inline-flex;flex-wrap:wrap;gap:4px;vertical-align:middle}
+.field-chip{font-family:var(--mono);font-size:9.5px;border:1px solid var(--rule);border-radius:5px;padding:1px 6px;background:rgba(255,253,247,.65);color:var(--ink-2);white-space:nowrap}
+.field-chip.never{border-style:dashed;color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(95,109,103,.45)}
+
+/* ---------- Dialogs ---------- */
+dialog.modal{width:min(920px,calc(100vw - 28px));max-height:min(88vh,860px);border:1px solid var(--rule-strong);border-radius:18px;padding:0;background:var(--paper-2);color:var(--ink);box-shadow:0 30px 80px -24px rgba(9,17,15,.55),0 2px 0 rgba(255,255,255,.6) inset;overflow:hidden}
+dialog.modal::backdrop{background:rgba(13,22,20,.56);backdrop-filter:blur(3px)}
+dialog.modal[open]{animation:dialogIn .2s cubic-bezier(.2,.8,.2,1)}
+@keyframes dialogIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.modal-frame{display:flex;flex-direction:column;max-height:min(88vh,860px)}
+.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:17px 20px 13px;border-bottom:1px solid var(--rule);background:linear-gradient(180deg,rgba(255,253,247,.9),rgba(250,247,240,.6));flex:none}
+.modal-kicker{font-family:var(--mono);font-size:9.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.modal-title{margin:0;font-family:var(--serif);font-size:25px;font-weight:700;letter-spacing:-.018em;line-height:1.12}
+.modal-sub{margin:5px 0 0;font-size:12.5px;color:var(--muted);max-width:660px;line-height:1.5}
+.modal-close{appearance:none;border:1px solid var(--rule);background:var(--paper-2);width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none;font-size:18px;line-height:1;color:var(--ink-2)}
+.modal-close:hover{background:#fff;border-color:var(--ink-2)}
+.modal-body{padding:18px 20px 20px;overflow:auto;overscroll-behavior:contain}
+.modal-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 20px;border-top:1px solid var(--rule);background:rgba(247,243,234,.8);flex:none}
+.modal-foot .right{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
+.modal-foot .note{font-size:11.5px;color:var(--muted);max-width:470px;line-height:1.45}
+
+/* Pairing */
+.pair-platform{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:14px}
+.platform-chips{display:flex;gap:5px;flex-wrap:wrap}
+.platform-chip{appearance:none;border:1px solid var(--rule);background:rgba(255,253,247,.6);border-radius:8px;padding:5px 10px;font-family:var(--mono);font-size:10.5px;color:var(--ink-2);display:inline-flex;align-items:center;gap:6px}
+.platform-chip:hover{border-color:var(--ink-2);background:#fff}
+.platform-chip[aria-pressed="true"]{background:var(--ink);color:#F8F4EA;border-color:var(--ink)}
+.platform-chip .p-ico{font-size:11px;line-height:1}
+.pair-grid{display:grid;grid-template-columns:minmax(0,0.96fr) minmax(0,1.04fr);gap:16px;align-items:stretch}
+.pair-col{border:1px solid var(--rule);border-radius:14px;padding:15px 15px 14px;background:rgba(255,253,247,.62);display:flex;flex-direction:column;min-width:0}
+.pair-col.host{background:linear-gradient(180deg,rgba(252,249,242,.95),rgba(247,243,234,.7))}
+.pair-col.peer{border-style:dashed;border-color:#BEB7A4;background:rgba(244,240,230,.55)}
+.pair-col-kicker{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.pair-col-kicker .step-no{font-family:var(--mono);font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.pair-col h3{margin:0 0 3px;font-family:var(--serif);font-size:19px;font-weight:700;letter-spacing:-.01em}
+.pair-col p{margin:0;font-size:12.5px;color:var(--muted);line-height:1.5}
+.pair-host-top{display:flex;gap:14px;align-items:center;margin:10px 0 12px;flex-wrap:wrap}
+.qr-box{background:#fff;border:1px solid var(--rule);border-radius:12px;padding:8px;width:154px;height:154px;flex:none;display:grid;place-items:center;position:relative}
+.qr-box svg{display:block;width:100%;height:100%}
+.qr-caption{font-family:var(--mono);font-size:9px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);text-align:center;margin-top:4px}
+.invite-facts{display:flex;flex-direction:column;gap:7px;min-width:170px;flex:1}
+.fact-line{display:flex;flex-direction:column;gap:1px}
+.fact-line .k{font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.fact-line .v{font-family:var(--mono);font-size:11.5px;color:var(--ink);word-break:break-all;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fact-line .v strong{font-size:15px;letter-spacing:.09em;background:var(--ink);color:#F8F4EA;border-radius:6px;padding:2px 7px}
+.copy-btn{appearance:none;border:1px solid var(--rule);background:var(--paper-2);border-radius:6px;padding:2px 6px;font-family:var(--mono);font-size:9px;letter-spacing:.03em;color:var(--ink-2);white-space:nowrap}
+.copy-btn:hover{background:#fff;border-color:var(--ink-2)}
+.invite-steps{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--ink-2)}
+.invite-steps li{display:flex;gap:7px;line-height:1.45}
+.invite-steps .num{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid var(--rule-strong);font-family:var(--mono);font-size:9px;display:grid;place-items:center;margin-top:1px;color:var(--muted)}
+.host-security{margin-top:10px;font-size:11.5px;color:var(--muted);border-top:1px dashed var(--rule);padding-top:8px;line-height:1.45}
+.peer-tabs{display:flex;gap:4px;margin:10px 0 10px;background:rgba(19,32,29,.055);border-radius:9px;padding:3px}
+.peer-tabs button{appearance:none;border:0;background:transparent;border-radius:7px;padding:6px 9px;font-size:12px;font-weight:600;color:var(--ink-2);flex:1;line-height:1.2}
+.peer-tabs button[aria-pressed="true"]{background:var(--paper-2);box-shadow:0 1px 2px rgba(19,32,29,.14);color:var(--ink)}
+.scanner-stage{border:1px solid var(--rule);border-radius:12px;background:#131C1A;padding:14px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.viewfinder{width:170px;height:170px;border-radius:10px;border:1px dashed #4F625A;position:relative;overflow:hidden;background:radial-gradient(circle at 50% 45%,#25332F,#111917 72%);display:grid;place-items:center}
+.viewfinder .ghost-qr{width:94px;height:94px;opacity:.55;filter:blur(.1px)}
+.viewfinder .corner{position:absolute;width:16px;height:16px;border:2px solid #6FD3C1;pointer-events:none}
+.viewfinder .corner.tl{left:9px;top:9px;border-right:0;border-bottom:0;border-radius:3px 0 0 0}
+.viewfinder .corner.tr{right:9px;top:9px;border-left:0;border-bottom:0;border-radius:0 3px 0 0}
+.viewfinder .corner.bl{left:9px;bottom:9px;border-right:0;border-top:0;border-radius:0 0 0 3px}
+.viewfinder .corner.br{right:9px;bottom:9px;border-left:0;border-top:0;border-radius:0 0 3px 0}
+.viewfinder .scanline{position:absolute;left:8px;right:8px;height:2px;background:linear-gradient(90deg,transparent,#6FD3C1,transparent);box-shadow:0 0 12px rgba(111,211,193,.8);top:16%;animation:scan 3.4s ease-in-out infinite;pointer-events:none}
+@keyframes scan{0%,100%{top:14%}50%{top:84%}}
+.scanner-note{font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:#9BB0A7;text-align:center;line-height:1.5}
+.peer-form{display:flex;flex-direction:column;gap:8px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.field input{appearance:none;border:1px solid var(--rule-strong);background:#fff;border-radius:9px;padding:8px 10px;font-family:var(--mono);font-size:12px;color:var(--ink);width:100%}
+.field input:focus{outline:2px solid var(--teal);outline-offset:1px;border-color:var(--teal)}
+.field input[aria-invalid="true"]{border-color:var(--coral);background:#FFF7F3}
+.field-hint{font-size:11px;color:var(--muted);line-height:1.4}
+.inline-alert{margin-top:8px;padding:8px 10px;border-radius:9px;font-size:12px;line-height:1.45;display:flex;gap:7px;align-items:flex-start}
+.inline-alert.error{background:#FCECE5;border:1px solid #E7B5A2;color:#7E2F13}
+.inline-alert.info{background:rgba(12,107,99,.08);border:1px solid rgba(12,107,99,.25);color:var(--teal-deep)}
+.inline-alert.ok{background:rgba(12,107,99,.1);border:1px solid rgba(12,107,99,.32);color:var(--teal-deep)}
+.shake{animation:shake .32s ease}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.peer-footnote{margin-top:10px;font-size:11.5px;color:var(--muted);line-height:1.45}
+.pair-success{padding:6px 2px 2px}
+.success-mark{width:42px;height:42px;border-radius:50%;background:var(--teal-soft);border:1px solid rgba(12,107,99,.35);display:grid;place-items:center;color:var(--teal-deep);margin-bottom:9px}
+.pair-success h3{margin:0 0 4px;font-family:var(--serif);font-size:24px;font-weight:700;letter-spacing:-.015em}
+.pair-success p{margin:0 0 8px;font-size:13px;color:var(--ink-2);line-height:1.55}
+.pair-success .next-box{border:1px dashed var(--rule-strong);border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.5;background:rgba(255,253,247,.7);margin:10px 0}
+
+/* Export modal */
+.export-summary{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.export-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(220px,.8fr);gap:14px;align-items:start}
+.preview-box{border:1px solid var(--rule);border-radius:12px;background:#14201D;color:#E8E4D7;overflow:hidden;min-width:0}
+.preview-tabs{display:flex;gap:2px;padding:7px 8px 0;border-bottom:1px solid #2B3A35;flex-wrap:wrap;background:#111B18}
+.preview-tabs button{appearance:none;border:0;background:transparent;color:#A9B6AF;border-radius:7px 7px 0 0;padding:6px 9px;font-family:var(--mono);font-size:10px;letter-spacing:.03em}
+.preview-tabs button[aria-pressed="true"]{background:#1C2A26;color:#F4EFE3}
+.preview-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 11px 0;font-family:var(--mono);font-size:9.5px;color:#93A49C;letter-spacing:.02em}
+.preview-meta strong{color:#DDE6DF;font-weight:600}
+.preview-pre{margin:7px 0 0;padding:10px 12px 12px;font-family:var(--mono);font-size:10.5px;line-height:1.55;color:#D9E2DB;white-space:pre;overflow:auto;max-height:330px;tab-size:2}
+.preview-pre.pretty{white-space:pre-wrap;word-break:break-word}
+.export-side{display:flex;flex-direction:column;gap:9px;min-width:0}
+.export-card{border:1px solid var(--rule);border-radius:12px;padding:11px 12px;background:rgba(255,253,247,.65)}
+.export-card h4{margin:0 0 4px;font-family:var(--mono);font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;color:var(--muted)}
+.export-card p{margin:0;font-size:12px;color:var(--ink-2);line-height:1.5}
+.export-card ul{margin:0;padding:0 0 0 15px;font-size:11.5px;color:var(--ink-2);line-height:1.55}
+.export-fields{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.dl-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:13px}
+.dl-btn{appearance:none;border:1px solid var(--rule-strong);background:var(--paper-2);border-radius:10px;padding:9px 10px;text-align:left;display:flex;flex-direction:column;gap:2px;transition:background .16s,border-color .16s,transform .12s;min-width:0}
+.dl-btn:hover{background:#fff;border-color:var(--ink-2)}
+.dl-btn:active{transform:translateY(1px)}
+.dl-btn strong{font-size:12.5px;font-weight:650;display:flex;align-items:center;gap:6px}
+.dl-btn span{font-family:var(--mono);font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.export-local-note{display:flex;gap:7px;align-items:flex-start;font-size:11.5px;color:var(--muted);line-height:1.5;margin-top:10px}
+
+/* Toast */
+.toast-region{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:100;display:flex;flex-direction:column;gap:7px;align-items:center;pointer-events:none;width:max-content;max-width:calc(100vw - 24px)}
+.toast{pointer-events:auto;background:var(--ink);color:#F7F3E8;border:1px solid #2F443D;border-radius:11px;padding:9px 13px;font-size:12.5px;line-height:1.45;box-shadow:0 16px 36px -14px rgba(0,0,0,.55);display:flex;align-items:center;gap:8px;max-width:100%;animation:toastIn .22s cubic-bezier(.2,.8,.2,1)}
+.toast.out{opacity:0;transform:translateY(5px);transition:opacity .25s,transform .25s}
+.toast .t-ico{color:#7DD6C4;flex:none}
+@keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* Footer */
+.instrument-foot{margin-top:24px;padding-top:12px;border-top:1px solid var(--rule);display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);line-height:1.55}
+.instrument-foot strong{color:var(--ink-2);font-weight:600}
+.foot-tags{display:flex;gap:6px;flex-wrap:wrap}
+
+/* Responsive */
+@media (max-width:980px){
+  .ledge{grid-template-columns:1fr}
+  .export-grid{grid-template-columns:1fr}
+  .topbar-status{justify-content:flex-start;order:3;width:100%}
+  .topbar-actions{order:2}
+  .atlas-readout{align-items:flex-start;text-align:left}
+  .readout-main{justify-content:flex-start}
+}
+@media (max-width:700px){
+  .lab-strip{padding:8px 14px;gap:7px}
+  .lab-brand span:not(.lab-pulse):not(strong),.lab-brand .sep{display:none}
+  .lab-clock{width:100%;order:3;font-size:9.5px}
+  .review-banner{display:none}
+  .instrument{padding:0 12px 32px}
+  .topbar{padding:12px 0 11px;gap:10px}
+  .brand-mark{width:33px;height:33px}
+  .brand-name{font-size:20px}
+  .topbar-actions{width:100%;justify-content:flex-start;gap:6px}
+  .topbar-actions .btn{padding:7px 10px;font-size:12px}
+  .topbar-status{gap:5px}
+  .status-pill{font-size:9px;padding:3px 8px}
+  .atlas{margin-top:16px}
+  .atlas-title{font-size:29px}
+  .atlas-head{gap:9px;margin-bottom:10px}
+  .atlas-law{display:none}
+  .toolbar{gap:8px;padding:9px 0}
+  .tool-group{width:100%;gap:5px;flex-wrap:wrap}
+  .tool-label{width:100%;margin-bottom:-1px}
+  .date-input{width:106px}
+  .plot-shell{padding:10px 9px 10px;border-radius:12px}
+  .plot-head{gap:5px;margin-bottom:6px}
+  .plot-caption{font-size:9.5px;gap:4px}
+  .actogram-inner{--day-col:48px}
+  .ruler-row,.day-row{grid-template-columns:48px minmax(0,1fr);gap:5px}
+  .day-label{font-size:8.8px;gap:3px}
+  .day-label .mon{display:none}
+  .day-label .today-tag{font-size:7px;padding:0 2px}
+  .cell{height:15px;padding:1px;gap:1px}
+  .lane{border-radius:1.5px;min-height:2px}
+  .ruler span,.ruler .ruler-end{font-size:8.2px;padding-left:2px}
+  .legend{gap:6px 11px;font-size:10.5px;padding-bottom:9px}
+  .sw{width:18px;height:11px}
+  .plot-foot{font-size:11px}
+  .panel{padding:13px 13px;border-radius:12px}
+  .insp-date{font-size:22px}
+  .ledge{gap:12px;margin-top:12px}
+  .device-row{grid-template-columns:11px minmax(0,1fr);gap:8px}
+  .device-actions{grid-column:1 / -1;justify-content:flex-start;padding-left:19px}
+  .tape-row{grid-template-columns:1fr;gap:5px}
+  .tape-panel{margin-top:12px}
+  .dl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  dialog.modal{width:calc(100vw - 14px);max-height:94vh;border-radius:14px}
+  .modal-frame{max-height:94vh}
+  .modal-head{padding:14px 14px 11px}
+  .modal-title{font-size:22px}
+  .modal-body{padding:14px}
+  .modal-foot{padding:11px 14px}
+  .pair-grid{grid-template-columns:1fr}
+  .pair-host-top{align-items:flex-start}
+  .qr-box{width:134px;height:134px}
+  .review-banner{margin-top:10px;padding:9px 11px;font-size:12px}
+  .instrument-foot{margin-top:18px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;scroll-behavior:auto !important}
+}
+
+/* Participant share build — no downstream lens styles. */
+.brand-sub{padding-right:2px}
+.participant-note{display:flex;gap:8px;align-items:flex-start;margin-top:14px;padding:9px 12px;border:1px solid rgba(12,107,99,.25);background:rgba(217,235,229,.4);border-radius:10px;font-size:12px;line-height:1.5;color:var(--ink-2)}
+.participant-note b{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--teal-deep);white-space:nowrap;margin-top:1px}
+@media (max-width:700px){.participant-note{flex-direction:column;gap:3px}}
+
+</style>
+</head>
+<body class="participant-build">
+<div class="lab-strip" role="region" aria-label="Synthetic demo controls outside the product">
+  <div class="lab-brand"><span class="lab-pulse"></span><strong>SYNTHETIC PREVIEW</strong><span class="sep">/</span><span>R1 participant share build · all events are simulated locally · no capture, no network</span></div>
+  <div class="lab-actions">
+    <span class="lab-clock" id="lab-clock">SIM NOW · Sun 29 Nov 2026 · 23:45 local (UTC+01:00)</span>
+    <button type="button" class="lab-btn" id="btn-demo-toggle" aria-expanded="false" aria-controls="demo-drawer">Demo script</button>
+    <button type="button" class="lab-btn" id="btn-reset">Reset demo</button>
+  </div>
+</div>
+<div class="demo-drawer" id="demo-drawer" hidden><div class="demo-drawer-inner" id="demo-drawer-body"></div></div>
+
+<div class="instrument">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="10" fill="#13201D"/><g transform="translate(7 7)"><rect x="0" y="0" width="5" height="5" rx="1" fill="#13857B"/><rect x="7" y="0" width="5" height="5" rx="1" fill="#13857B"/><rect x="14" y="0" width="5" height="5" rx="1" fill="#E8E3D6" opacity=".35"/><rect x="0" y="7" width="5" height="5" rx="1" fill="#13857B"/><rect x="7" y="7" width="5" height="5" rx="1" fill="#CE522B"/><rect x="14" y="7" width="5" height="5" rx="1" fill="#CE522B"/><rect x="7" y="14" width="5" height="5" rx="1" fill="#CE522B"/><rect x="14" y="14" width="5" height="5" rx="1" fill="#E8E3D6" opacity=".35"/><rect x="21" y="7" width="3" height="5" rx="1" fill="#E8E3D6" opacity=".7"/></g></svg>
+      <div class="brand-text"><span class="brand-name">WebActogram</span><span class="brand-sub">Participant share build · preview r1</span></div>
+    </div>
+    <div class="topbar-status" id="topbar-status" aria-live="polite"></div>
+    <div class="topbar-actions">
+      <button type="button" class="btn accent" id="btn-invite">Pair device</button>
+      <button type="button" class="btn primary" id="btn-refresh">Refresh</button>
+      <button type="button" class="btn ghost" id="btn-export">Export</button>
+    </div>
+  </header>
+
+  <div class="participant-note"><b>Share build</b><span>Pair a device, Refresh to pull queued runs, inspect any bin, and export your own or received observations locally. This file has no downstream lens controls or analysis content.</span></div>
+
+  <main>
+    <section class="atlas" aria-labelledby="atlas-title">
+      <div class="atlas-head">
+        <div>
+          <p class="eyebrow">Rhythm record · synthetic series · observed clock</p>
+          <h1 class="atlas-title" id="atlas-title">Activity across <em>your days</em></h1>
+          <p class="atlas-sub" id="atlas-subtitle"></p>
+        </div>
+        <div class="atlas-readout" id="atlas-summary"></div>
+      </div>
+
+      <div class="toolbar" role="group" aria-label="Actogram view controls">
+        <div class="tool-group"><span class="tool-label">Range</span>
+          <div class="seg" id="range-presets" role="group" aria-label="Date range presets">
+            <button type="button" data-preset="14d" aria-pressed="false">14 days</button>
+            <button type="button" data-preset="4w" aria-pressed="true">4 weeks</button>
+            <button type="button" data-preset="5w" aria-pressed="false">5 weeks + proxy</button>
+          </div>
+          <div class="date-fields"><label class="sr-only" for="range-start">Range start date</label><input class="date-input" id="range-start" type="date" min="2026-10-26" max="2026-11-29" value="2026-11-02"><span>to</span><label class="sr-only" for="range-end">Range end date</label><input class="date-input" id="range-end" type="date" min="2026-10-26" max="2026-11-29" value="2026-11-29"></div>
+        </div>
+        <div class="tool-group"><span class="tool-label">Display bin</span>
+          <div class="seg" id="bin-controls" role="group" aria-label="Display bin size">
+            <button type="button" data-bin="15" aria-pressed="false">15 min</button>
+            <button type="button" data-bin="30" aria-pressed="true">30 min</button>
+            <button type="button" data-bin="60" aria-pressed="false">60 min</button>
+          </div>
+        </div>
+        <div class="tool-group"><span class="tool-label">Plot</span>
+          <div class="seg" id="plot-mode" role="group" aria-label="Plot mode">
+            <button type="button" data-mode="24" aria-pressed="true">24 h</button>
+            <button type="button" data-mode="48" aria-pressed="false">48 h double</button>
+          </div>
+        </div>
+        <div class="tool-group"><span class="tool-label">Sources</span><div class="seg" id="source-filter" role="group" aria-label="Sources in view"></div></div>
+      </div>
+
+      <div class="legend" id="legend" aria-label="Legend"></div>
+
+      <div class="plot-shell">
+        <div class="plot-head"><div class="plot-caption" id="plot-caption"></div><div id="plot-extra" aria-live="polite"></div></div>
+        <div class="grid-scroll" id="grid-scroll">
+          <div class="actogram-inner" id="inner">
+            <div class="ruler-row"><div></div><div class="ruler" id="ruler" aria-hidden="true"></div></div>
+            <div id="rows" role="group" aria-label="Actogram cells by day. Use arrow keys to move and Enter or Space to inspect a bin."></div>
+          </div>
+        </div>
+        <p class="plot-foot" id="plot-foot"><strong>Read the lanes:</strong> each cell is one display bin on the observed local clock (UTC+01:00). Upper lane = primary device hue with a solid bar; lower lane = peer hue with a dotted fill. <strong>Quiet</strong> cells are observed with no input; <strong>hatched</strong> lanes are unavailable and never zero; <strong>rings</strong> are indirect retrospective proxies, never coverage. One bin with both devices counts once in the union. Occupied bins are not continuous active minutes, and coarse overlap is not proof of simultaneous use.</p>
+        <div class="plot-proxy-note" id="proxy-note" hidden></div>
+      </div>
+    </section>
+
+    <section class="ledge" aria-label="Inspect and link">
+      <article class="panel" id="inspector" aria-live="polite"></article>
+      <article class="panel" id="link-panel"></article>
+    </section>
+
+    <section class="panel tape-panel" id="tape-panel" aria-label="Sampling tape"></section>
+  </main>
+
+  <footer class="instrument-foot">
+    <div><strong>WebActogram preview r1 · participant share build.</strong> Synthetic data only. This is a timestamp-only observation record; it contains no scores or downstream lens controls and is not a medical device.</div>
+    <div class="foot-tags"><span class="chip ghost">Standalone HTML</span><span class="chip ghost">Zero network</span><span class="chip ghost">Synthetic demo</span></div>
+  </footer>
+</div>
+
+<dialog class="modal" id="invite-dialog" aria-label="Pairing bench"></dialog>
+<dialog class="modal" id="export-dialog" aria-label="Export from this device"></dialog>
+<div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+<script>
+/* WebActogram preview r1 — shared observation instrument (standalone, deterministic, no network) */
+(function () {
+  'use strict';
+
+  var OFFSET_MIN = 60;
+  var OFFSET_LABEL = 'UTC+01:00';
+  var EPOCH_UTC_MS = Date.UTC(2026, 9, 26, 0, 0, 0) - OFFSET_MIN * 60000; // local midnight, Mon 26 Oct 2026
+  var LIVE_START = 7 * 1440;                 // Mon 2 Nov 2026, 00:00 local
+  var NOW_MIN = 34 * 1440 + 23 * 60 + 45;    // Sun 29 Nov 2026, 23:45 local (simulated now)
+  var LAST_DAY = 34;                         // Sun 29 Nov 2026
+  var KEY_MIN = LIVE_START + 11 * 1440 + 3 * 60; // Fri 13 Nov 2026, 03:00 local
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  var DOW_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  var LOCAL_SLOTS = [[23 * 60 + 8, 7], [23 * 60 + 21, 7], [23 * 60 + 31, 6], [23 * 60 + 38, 6]];
+  var PEER_SLOTS = [[23 * 60 + 33, 7], [23 * 60 + 16, 7], [23 * 60 + 41, 4], [23 * 60 + 24, 6]];
+  var TAPE_WINDOWS = [
+    { id: 'night', label: 'Unattended night \u00b7 Fri 13 Nov, 00:00\u201306:00', day: 18, start: 0, end: 360 },
+    { id: 'gap', label: 'Desktop reading gap \u00b7 Sat 14 Nov, 00:00\u201312:00', day: 19, start: 0, end: 720 },
+    { id: 'tail', label: 'Live tail \u00b7 Sun 29 Nov, 18:00\u201324:00', day: 34, start: 18 * 60, end: 1440 },
+    { id: 'afternoon', label: 'Ordinary afternoon \u00b7 Wed 18 Nov, 13:00\u201317:00', day: 23, start: 13 * 60, end: 17 * 60 }
+  ];
+
+  // Capability copy is deliberately explicit about simulated limits. None of these promise an OS-wide tap stream.
+  var PLATFORMS = {
+    Windows: {
+      key: 'Windows', className: 'desktop', ico: '\u229e',
+      label: 'Studio PC', altLabel: 'Second PC',
+      captureTitle: 'Live input-recency (simulated, opt-in)',
+      captureNote: 'Windows input recency can include automation. Idle timeout tails, foreground, display-on or agents alone are never counted as input.',
+      proxyCap: 'available', proxyLabel: 'Retrospective browser-history sample', proxyNote: 'Timestamp-only clusters from a read-only history copy (simulated). Indirect; never coverage.',
+      install: 'Download the preview installer, open it, then choose Pair a device.'
+    },
+    Linux: {
+      key: 'Linux', className: 'desktop', ico: '\u25c6',
+      label: 'Linux workstation', altLabel: 'Second Linux box',
+      captureTitle: 'Live input-idle signal (simulated, opt-in)',
+      captureNote: 'Supported on sessions that expose an input-idle signal (simulated). A compositor without one \u2014 e.g. some Wayland sessions \u2014 is unavailable, not zero.',
+      proxyCap: 'available', proxyLabel: 'Retrospective browser-history sample', proxyNote: 'Timestamp-only clusters from a read-only history copy (simulated). Indirect; never coverage.',
+      install: 'Run the preview AppImage, then choose Pair a device.'
+    },
+    macOS: {
+      key: 'macOS', className: 'desktop', ico: '\u2318',
+      label: 'MacBook', altLabel: 'Second Mac',
+      captureTitle: 'Live input-idle signal (simulated, opt-in)',
+      captureNote: 'Login item (simulated). Missing permission, lock or sensor suspend pauses coverage \u2014 unavailable, not zero.',
+      proxyCap: 'restricted', proxyLabel: 'Retrospective browser-history sample', proxyNote: 'Restricted: needs Full Disk Access (simulated); not enabled in this preview.',
+      install: 'Open the preview app, allow login-item recording, then choose Pair a device.'
+    },
+    Android: {
+      key: 'Android', className: 'mobile', ico: '\u25ae',
+      label: 'Pocket phone', altLabel: 'Second phone',
+      captureTitle: 'Opt-in sampled input (simulated source)',
+      captureNote: 'Simulated opt-in sampled input, not a guaranteed OS-wide stream of taps and not 5-second coverage. Battery rules may interrupt it. Usage Access (Settings) gives only indirect historical interaction proxies.',
+      proxyCap: 'available', proxyLabel: 'Usage Access (Settings) proxy', proxyNote: 'Historical interaction proxies (simulated), indirect and sparse. Not sampled coverage or a tap stream.',
+      install: 'Install the preview app, allow background activity, then scan the host code. Battery settings may pause sampling.'
+    },
+    iOS: {
+      key: 'iOS', className: 'mobile', ico: '\u25c9',
+      label: 'iPhone', altLabel: 'Second iPhone',
+      captureTitle: 'Limited background delivery (simulated)',
+      captureNote: 'Limited background collection (simulated); iOS may suspend it, so gaps stay visible. Pair, view and export observations; no raw export of Apple system activity reports or global input is provided.',
+      proxyCap: 'unavailable', proxyLabel: 'Retrospective history', proxyNote: 'Unavailable: Apple does not expose a raw export path here; no promise of system activity-report or global input export.',
+      install: 'Install the preview app, allow limited background refresh, then scan the host code. Expect gaps when iOS suspends it.'
+    }
+  };
+
+  var DEMO_CODES = ['K7Q2', 'M4RX', 'T9VA', 'Q3HD'];
+  var INERT_INSTALL = 'https://webactogram.invalid/get';
+  var INERT_ADDRESS = 'http://192.0.2.10:8787/pair';
+
+  var build = 'personal';
+  var hooks = {};
+  var state = null;
+  var els = {};
+  var pairUI = { platform: 'Android', tab: 'scan', error: '', status: 'idle', codeIndex: 0, busy: false };
+  var exportUI = { tab: 'json', artifacts: null, view: null };
+  var lastView = null;
+  var lastGridSig = '';
+  var toastTimer = 0;
+
+  // ---------- deterministic helpers ----------
+  function align5(n) { return Math.round(n / 5) * 5; }
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function jitter(rng, a, b) { return Math.round((a + rng() * (b - a)) / 5) * 5; }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function escXml(s) { return esc(s).replace(/'/g, '&apos;'); }
+  function $(id) { return document.getElementById(id); }
+
+  // ---------- clock and calendar ----------
+  function localDate(min) { return new Date(EPOCH_UTC_MS + (min + OFFSET_MIN) * 60000); }
+  function utcDate(min) { return new Date(EPOCH_UTC_MS + min * 60000); }
+  function clockHM(min) { var d = localDate(min); return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()); }
+  function utcHM(min) { var d = utcDate(min); return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()); }
+  function dayOf(min) { return Math.floor(min / 1440); }
+  function dateISOFromDay(dayIdx) {
+    var d = new Date(Date.UTC(2026, 9, 26 + dayIdx));
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+  function dayFromISO(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    if (!m) return null;
+    var t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+    var b = Date.UTC(2026, 9, 26);
+    var d = Math.round((t - b) / 86400000);
+    if (d < 0 || d > LAST_DAY) return null;
+    if (dateISOFromDay(d) !== iso) return null;
+    return d;
+  }
+  function dayParts(dayIdx) {
+    var d = new Date(Date.UTC(2026, 9, 26 + dayIdx));
+    var dow = DOW[dayIdx % 7];
+    var dd = pad2(d.getUTCDate());
+    var mon = MONTHS[d.getUTCMonth()];
+    return { dow: dow, dd: dd, mon: mon, iso: dateISOFromDay(dayIdx), short: dow + ' ' + dd + ' ' + mon, medium: dow + ' ' + dd + ' ' + mon };
+  }
+  function dayLong(dayIdx) {
+    var d = new Date(Date.UTC(2026, 9, 26 + dayIdx));
+    return DOW_LONG[dayIdx % 7] + ' ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
+  }
+  function localStamp(min) {
+    var d = localDate(min);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + 'T' + pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':00+01:00';
+  }
+  function utcStamp(min) { return utcDate(min).toISOString().replace('.000Z', 'Z'); }
+  function localClockRange(a, b) {
+    var da = localDate(a), db = localDate(b);
+    var sameDay = da.getUTCFullYear() === db.getUTCFullYear() && da.getUTCMonth() === db.getUTCMonth() && da.getUTCDate() === db.getUTCDate();
+    if (sameDay) return clockHM(a) + '\u2013' + clockHM(b);
+    return clockHM(a) + '\u2013' + clockHM(b) + ' next day';
+  }
+  function rangeDateLabel(startDay, endDay) {
+    var a = dayParts(startDay), b = dayParts(endDay);
+    var ya = new Date(Date.UTC(2026, 9, 26 + startDay)).getUTCFullYear();
+    var yb = new Date(Date.UTC(2026, 9, 26 + endDay)).getUTCFullYear();
+    if (a.mon === b.mon && ya === yb) return a.dd + '\u2013' + b.dd + ' ' + b.mon + ' ' + yb;
+    return a.dd + ' ' + a.mon + ' ' + ya + ' \u2013 ' + b.dd + ' ' + b.mon + ' ' + yb;
+  }
+
+  // ---------- synthetic series generation ----------
+  function mergeIntervals(list) {
+    var sorted = list.slice().sort(function (a, b) { return a.start - b.start; });
+    var out = [];
+    for (var i = 0; i < sorted.length; i++) {
+      var r = sorted[i];
+      if (out.length && r.start <= out[out.length - 1].end) {
+        if (r.end > out[out.length - 1].end) out[out.length - 1].end = r.end;
+      } else out.push({ start: r.start, end: r.end });
+    }
+    return out;
+  }
+  function addRun(list, ld, startClock, duration, allowSpill) {
+    var dayBase = LIVE_START + ld * 1440;
+    var s = align5(dayBase + startClock);
+    var e = align5(dayBase + startClock + duration);
+    s = Math.max(s, LIVE_START);
+    e = allowSpill ? Math.min(e, NOW_MIN) : Math.min(e, dayBase + 1435, NOW_MIN);
+    if (e - s >= 5) list.push({ start: s, end: e });
+  }
+  function genDesktop(seed) {
+    var runs = [];
+    for (var ld = 0; ld < 28; ld++) {
+      var rng = mulberry32((seed + ld * 7919 + 17) >>> 0);
+      var wd = ld % 7;
+      var addSplit = function (startClock, duration, prob) {
+        if (rng() < prob && duration > 150) {
+          var cut = jitter(rng, 55, 95), gap = jitter(rng, 15, 25);
+          addRun(runs, ld, startClock, cut);
+          addRun(runs, ld, startClock + cut + gap, duration - cut - gap);
+        } else addRun(runs, ld, startClock, duration);
+      };
+      if (wd <= 4) {
+        addSplit(8 * 60 + 30 + jitter(rng, -20, 25), jitter(rng, 195, 225), 0.55);
+        addSplit(13 * 60 + 20 + jitter(rng, -5, 25), jitter(rng, 235, 265), 0.45);
+        addRun(runs, ld, 19 * 60 + 45 + jitter(rng, -20, 30), jitter(rng, 140, 195));
+        if (ld === 18) addRun(runs, ld, 22 * 60 + 38, 97, true); // one late Friday session spills past midnight
+      } else {
+        addRun(runs, ld, 9 * 60 + 15 + jitter(rng, 0, 50), jitter(rng, 150, 200));
+        addRun(runs, ld, 13 * 60 + 50 + jitter(rng, 0, 55), jitter(rng, 180, 220));
+        addRun(runs, ld, 20 * 60 + 10 + jitter(rng, -10, 60), jitter(rng, 165, 215));
+      }
+    }
+    return mergeIntervals(runs);
+  }
+  function genMobile(seed) {
+    var runs = [];
+    for (var ld = 0; ld < 28; ld++) {
+      var rng = mulberry32((seed + ld * 6151 + 29) >>> 0);
+      var wd = ld % 7;
+      if (wd <= 4) {
+        addRun(runs, ld, 7 * 60 + 10 + jitter(rng, -10, 25), jitter(rng, 15, 30));
+        if (rng() < 0.8) addRun(runs, ld, 8 * 60 + 5 + jitter(rng, -10, 15), jitter(rng, 10, 20));
+        if (rng() < 0.8) addRun(runs, ld, 12 * 60 + 20 + jitter(rng, -15, 25), jitter(rng, 15, 30));
+        if (rng() < 0.45) addRun(runs, ld, 15 * 60 + 35 + jitter(rng, -20, 25), jitter(rng, 8, 16));
+        addRun(runs, ld, 18 * 60 + 10 + jitter(rng, -15, 30), jitter(rng, 35, 70));
+        if (rng() < 0.3) addRun(runs, ld, 20 * 60 + 35 + jitter(rng, -10, 20), jitter(rng, 10, 20));
+        addRun(runs, ld, 22 * 60 + 50 + jitter(rng, -20, 35), jitter(rng, 20, 45));
+      } else {
+        addRun(runs, ld, 8 * 60 + 45 + jitter(rng, 0, 35), jitter(rng, 20, 40));
+        addRun(runs, ld, 12 * 60 + 30 + jitter(rng, -10, 45), jitter(rng, 30, 55));
+        if (rng() < 0.6) addRun(runs, ld, 16 * 60 + 40 + jitter(rng, -20, 35), jitter(rng, 15, 30));
+        addRun(runs, ld, 19 * 60 + 5 + jitter(rng, -20, 40), jitter(rng, 55, 95));
+        addRun(runs, ld, 22 * 60 + 40 + jitter(rng, -15, 45), jitter(rng, 20, 45));
+      }
+    }
+    // Four brief overnight interactions; Fri 13 Nov 03:10–03:35 is the memorable case.
+    var overnight = { 3: [185, 20], 11: [190, 25], 19: [110, 20], 24: [255, 15] };
+    Object.keys(overnight).forEach(function (k) {
+      addRun(runs, Number(k), overnight[k][0], overnight[k][1]);
+    });
+    return mergeIntervals(runs);
+  }
+  function generateProxy(seed) {
+    var out = [];
+    for (var pd = 0; pd < 7; pd++) {
+      var rng = mulberry32((seed + pd * 131 + 7) >>> 0);
+      var wd = pd % 7, base = pd * 1440;
+      var addP = function (clock, dur) {
+        var s = align5(base + clock), e = Math.min(align5(base + clock + dur), LIVE_START);
+        if (e > s) out.push({ start: s, end: e });
+      };
+      if (wd <= 4) {
+        addP(9 * 60 + 20 + jitter(rng, -5, 15), jitter(rng, 10, 22));
+        addP(14 * 60 + 50 + jitter(rng, -10, 20), jitter(rng, 8, 18));
+        addP(21 * 60 + 5 + jitter(rng, -10, 20), jitter(rng, 15, 28));
+      } else {
+        addP(10 * 60 + 30 + jitter(rng, 0, 25), jitter(rng, 12, 22));
+        addP(16 * 60 + 10 + jitter(rng, -15, 25), jitter(rng, 10, 18));
+        addP(20 * 60 + 35 + jitter(rng, -15, 25), jitter(rng, 15, 26));
+      }
+    }
+    return out.sort(function (a, b) { return a.start - b.start; });
+  }
+  function gapsFor(role, cls) {
+    function mk(ld, startClock, endClock, reason) {
+      return { start: LIVE_START + ld * 1440 + startClock, end: LIVE_START + ld * 1440 + endClock, reason: reason };
+    }
+    if (cls === 'desktop') {
+      if (role === 'primary') {
+        return [mk(12, 90, 690, 'reading gap \u00b7 simulated sensor update'), mk(4, 18 * 60 + 30, 20 * 60, 'recording gap \u00b7 simulated service restart')];
+      }
+      return [mk(20, 60, 9 * 60, 'reading gap \u00b7 simulated sensor update'), mk(16, 14 * 60 + 30, 16 * 60, 'recording gap \u00b7 simulated service restart')];
+    }
+    if (role === 'primary') return [mk(6, 12 * 60 + 30, 17 * 60 + 30, 'phone unavailable \u00b7 simulated battery/service gap')];
+    return [mk(13, 13 * 60, 18 * 60, 'phone unavailable \u00b7 simulated battery/service gap')];
+  }
+  function computeCoverage(gaps) {
+    var sorted = gaps.slice().sort(function (a, b) { return a.start - b.start; });
+    var out = [], cur = LIVE_START;
+    sorted.forEach(function (g) {
+      if (g.start > cur) out.push({ state: 'observed', start: cur, end: g.start });
+      out.push({ state: 'unavailable', start: g.start, end: g.end, reason: g.reason });
+      cur = g.end;
+    });
+    if (cur < NOW_MIN) out.push({ state: 'observed', start: cur, end: NOW_MIN });
+    return out;
+  }
+  function deviceLabel(platform, role, primaryPlatform) {
+    var meta = PLATFORMS[platform];
+    if (role === 'primary') return meta.label;
+    if (PLATFORMS[primaryPlatform].label !== meta.label) return meta.label;
+    return meta.altLabel;
+  }
+  function makeSource(st, role, platform) {
+    var meta = PLATFORMS[platform];
+    var isDesktop = meta.className === 'desktop';
+    var seed = isDesktop ? (role === 'primary' ? 1100 : 1300) : (role === 'primary' ? 2100 : 2300);
+    var gaps = gapsFor(role, meta.className);
+    var coverage = computeCoverage(gaps);
+    return {
+      id: role === 'primary' ? 'src_7c1a' : 'src_4e92',
+      role: role, platform: platform, className: meta.className,
+      label: deviceLabel(platform, role, st.platformPrimary),
+      hue: role === 'primary' ? 'teal' : 'coral',
+      lane: role === 'primary' ? 'upper' : 'lower',
+      baseRuns: isDesktop ? genDesktop(seed) : genMobile(seed),
+      gaps: gaps, coverage: coverage,
+      observed: coverage.filter(function (iv) { return iv.state === 'observed'; }),
+      proxyClusters: role === 'primary' ? generateProxy(5100) : [],
+      cache: {}
+    };
+  }
+  function buildSources(st) {
+    st.sources = [makeSource(st, 'primary', st.platformPrimary)];
+    if (st.peerLinked) st.sources.push(makeSource(st, 'peer', st.platformPeer));
+  }
+  function primarySource(st) { return (st || state).sources[0]; }
+  function peerSource(st) {
+    var list = (st || state).sources;
+    for (var i = 0; i < list.length; i++) if (list[i].role === 'peer') return list[i];
+    return null;
+  }
+
+  function freshState() {
+    var st = {
+      build: build,
+      platformPrimary: 'Windows', platformPeer: 'Android',
+      peerLinked: true, peerOnline: true, sensorPaused: false,
+      cadenceMin: 5, binMin: 30, doublePlot: false, filter: 'both',
+      proxyOn: false, rangeStartDay: 7, rangeEndDay: 34, rangePreset: '4w',
+      selectedMin: KEY_MIN, tapeId: 'night',
+      pendingLocal: [], pendingRemote: [], slotLocal: 0, slotPeer: 0,
+      lastSyncMin: NOW_MIN, refreshCount: 0, mode: 'demo'
+    };
+    st.sources = [];
+    buildSources(st);
+    return st;
+  }
+
+  // ---------- polling, runs, coverage ----------
+  function overlapsBase(list, a, b) {
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (r.end <= a) continue;
+      if (r.start >= b) break;
+      return true;
+    }
+    return false;
+  }
+  function pollRuns(src, cadence) {
+    var key = 'c' + cadence;
+    if (src.cache[key]) return src.cache[key];
+    var c = cadence, out = [];
+    src.observed.forEach(function (iv) {
+      var t = Math.ceil(iv.start / c) * c;
+      var cur = null;
+      for (; t < iv.end; t += c) {
+        var pe = Math.min(t + c, iv.end);
+        if (overlapsBase(src.baseRuns, t, pe)) {
+          if (cur && cur.end === t) cur.end = pe;
+          else { cur = { start: t, end: pe }; out.push(cur); }
+        } else cur = null;
+      }
+    });
+    src.cache[key] = out.map(function (r) { return { start: r.start, end: r.end }; });
+    return src.cache[key];
+  }
+  function overlapMinutes(list, a, b) {
+    var total = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].end <= a) continue;
+      if (list[i].start >= b) break;
+      var s = Math.max(a, list[i].start), e = Math.min(b, list[i].end);
+      if (e > s) total += e - s;
+    }
+    return total;
+  }
+  function overlapsAny(list, a, b) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].end <= a) continue;
+      if (list[i].start >= b) break;
+      return true;
+    }
+    return false;
+  }
+  function laneInfo(src, t, bin) {
+    var end = t + bin;
+    if (t < LIVE_START) {
+      if (!state.proxyOn) return { state: 'unobserved', covMin: 0, inputMin: 0, clusters: [], partial: false };
+      var clusters = src.role === 'primary' ? src.proxyClusters.filter(function (c) { return c.end > t && c.start < end; }) : [];
+      return { state: clusters.length ? 'proxy' : 'none', clusters: clusters, covMin: 0, inputMin: 0, partial: false };
+    }
+    if (t >= NOW_MIN) return { state: 'future', covMin: 0, inputMin: 0, clusters: [], partial: false };
+    var cov = overlapMinutes(src.observed, t, end);
+    if (cov <= 0) {
+      var gap = null;
+      for (var i = 0; i < src.gaps.length; i++) {
+        if (src.gaps[i].end > t && src.gaps[i].start < end) { gap = src.gaps[i]; break; }
+      }
+      return { state: 'missing', covMin: 0, inputMin: 0, gap: gap, partial: false, clusters: [] };
+    }
+    var sampled = pollRuns(src, state.cadenceMin);
+    var runs = sampled.filter(function (r) { return r.end > t && r.start < end; });
+    var inputMin = 0;
+    runs.forEach(function (r) { inputMin += Math.min(r.end, end) - Math.max(r.start, t); });
+    return {
+      state: inputMin > 0 ? 'input' : 'quiet', covMin: cov, inputMin: inputMin,
+      runs: runs, partial: cov < bin, clusters: []
+    };
+  }
+  function visibleSources() {
+    var all = state.sources;
+    if (state.filter === 'primary') return [primarySource()];
+    if (state.filter === 'peer') { var p = peerSource(); return p ? [p] : [primarySource()]; }
+    return all.slice();
+  }
+  function normalizeFilter() {
+    if (!peerSource() && state.filter === 'peer') state.filter = 'both';
+  }
+
+  // ---------- view model ----------
+  function normalizeSelection() {
+    var bin = state.binMin;
+    var minT = state.rangeStartDay * 1440;
+    var maxT = (state.rangeEndDay + 1) * 1440;
+    var t = Math.floor(state.selectedMin / bin) * bin;
+    if (t >= LIVE_START && t >= NOW_MIN) t = Math.floor((NOW_MIN - 1) / bin) * bin;
+    if (t < minT || t >= maxT) {
+      var keyT = Math.floor(KEY_MIN / bin) * bin;
+      if (keyT >= minT && keyT < maxT && (keyT < LIVE_START || keyT < NOW_MIN)) t = keyT;
+      else {
+        var hi = Math.min(maxT, NOW_MIN) - 1;
+        if (hi < minT) hi = maxT - 1;
+        t = Math.floor(hi / bin) * bin;
+        if (t < minT) t = minT;
+      }
+    }
+    state.selectedMin = t;
+  }
+  function computeView() {
+    normalizeFilter();
+    var bin = state.binMin, days = [], d;
+    for (d = state.rangeStartDay; d <= state.rangeEndDay; d++) days.push(d);
+    var vis = visibleSources();
+    var binsPerDay = 1440 / bin;
+    var doublePlot = !!state.doublePlot;
+    var displayCols = binsPerDay * (doublePlot ? 2 : 1);
+    var summary = {
+      definition: 'occupied_bins_union_distinct_display_bins',
+      union_occupied_bins: 0, union_observed_bins: 0, union_live_bins_without_coverage: 0,
+      both_sources_input_bins: 0, proxy_mark_bins: 0, bins_per_day: binsPerDay,
+      days_in_range: days.length, per_source: {}
+    };
+    vis.forEach(function (s) { summary.per_source[s.id] = { input_bins: 0, observed_bins: 0, gap_bins: 0, future_bins: 0 }; });
+    for (var di = 0; di < days.length; di++) {
+      d = days[di];
+      for (var b = 0; b < binsPerDay; b++) {
+        var t = d * 1440 + b * bin;
+        if (t < LIVE_START) {
+          if (state.proxyOn) {
+            var ps = primarySource();
+            if (vis.indexOf(ps) >= 0 && ps.proxyClusters.some(function (c) { return c.end > t && c.start < t + bin; })) summary.proxy_mark_bins++;
+          }
+          continue;
+        }
+        if (t >= NOW_MIN) {
+          vis.forEach(function (s) { summary.per_source[s.id].future_bins++; });
+          continue;
+        }
+        var anyInput = false, anyCov = false, anyMissing = false;
+        var byRole = {};
+        vis.forEach(function (s) {
+          var info = laneInfo(s, t, bin);
+          var per = summary.per_source[s.id];
+          if (info.state === 'input') { per.input_bins++; per.observed_bins++; anyInput = true; anyCov = true; byRole[s.role] = true; }
+          else if (info.state === 'quiet') { per.observed_bins++; anyCov = true; }
+          else if (info.state === 'missing') { per.gap_bins++; anyMissing = true; }
+          else if (info.state === 'future') { per.future_bins++; }
+        });
+        if (anyInput) summary.union_occupied_bins++;
+        if (anyCov) summary.union_observed_bins++;
+        if (!anyCov && anyMissing) summary.union_live_bins_without_coverage++;
+        if (vis.length === 2 && byRole.primary && byRole.peer) summary.both_sources_input_bins++;
+      }
+    }
+    return {
+      days: days, binMin: bin, binsPerDay: binsPerDay, displayCols: displayCols,
+      doublePlot: doublePlot, visible: vis, allSources: state.sources.slice(),
+      cadenceMin: state.cadenceMin, summary: summary,
+      rangeStartDay: state.rangeStartDay, rangeEndDay: state.rangeEndDay,
+      rangeLabel: rangeDateLabel(state.rangeStartDay, state.rangeEndDay),
+      hasProxyWeek: state.rangeStartDay < 7,
+      filter: state.filter,
+      selectedMin: state.selectedMin
+    };
+  }
+  function liveViewSummary() {
+    // Derived counts over live days only, used for the compact gap readout.
+    var bin = state.binMin, vis = visibleSources(), gaps = {};
+    vis.forEach(function (s) { gaps[s.id] = 0; });
+    for (var d = Math.max(state.rangeStartDay, 7); d <= state.rangeEndDay; d++) {
+      for (var b = 0; b < 1440 / bin; b++) {
+        var t = d * 1440 + b * bin;
+        if (t >= NOW_MIN) continue;
+        vis.forEach(function (s) { if (laneInfo(s, t, bin).state === 'missing') gaps[s.id]++; });
+      }
+    }
+    return gaps;
+  }
+
+  // ---------- rendering: top bar, lab strip, toolbar ----------
+  function renderTopbar(view) {
+    var p = primarySource(), peer = peerSource();
+    var pills = ['<span class="status-pill synth"><span class="dot"></span>Synthetic data</span>'];
+    pills.push('<span class="status-pill' + (state.sensorPaused ? ' warn' : '') + '"><span class="dot"></span>' + (state.sensorPaused ? 'Sensor paused' : 'Recording') + ' \u00b7 ' + esc(p.label) + '</span>');
+    if (peer) {
+      if (state.peerOnline) {
+        var q = state.pendingRemote.length + state.pendingLocal.length;
+        pills.push('<span class="status-pill"><span class="dot"></span>Peer online' + (q ? ' \u00b7 ' + q + ' queued' : ' \u00b7 synced') + '</span>');
+      } else {
+        pills.push('<span class="status-pill warn"><span class="dot"></span>Peer offline \u00b7 ' + state.pendingRemote.length + ' queued</span>');
+      }
+    } else pills.push('<span class="status-pill off"><span class="dot"></span>Local only \u00b7 no peer linked</span>');
+    if (els.topbarStatus) els.topbarStatus.innerHTML = pills.join('');
+    if (els.btnInvite) {
+      els.btnInvite.textContent = build === 'participant' ? (peer ? 'Pair / re-pair' : 'Pair device') : (peer ? 'Invite / re-pair' : 'Invite a device');
+      els.btnInvite.classList.toggle('attention', !peer);
+    }
+    if (els.labClock) els.labClock.textContent = 'SIM NOW \u00b7 Sun 29 Nov 2026 \u00b7 23:45 local (' + OFFSET_LABEL + ')';
+    renderDemoDrawer(view);
+  }
+  function renderDemoDrawer(view) {
+    if (!els.demoDrawerBody) return;
+    var p = primarySource(), peer = peerSource();
+    var html = '<div class="demo-copy"><h2>Lab bench \u00b7 simulated script</h2><p>These controls sit outside the product surface. They place synthetic runs near 23:45 today and queue them; press <b>Refresh</b> inside the app to pull them. Nothing is captured from this computer or sent anywhere.</p></div>';
+    html += '<div class="demo-actions">';
+    html += '<button type="button" class="demo-chip sim" data-demo="local"' + (state.sensorPaused ? ' disabled' : '') + '>+ input slot \u00b7 ' + esc(p.label) + ' <small>queue</small></button>';
+    html += '<button type="button" class="demo-chip sim" data-demo="peer"' + (!peer ? ' disabled' : '') + '>+ input slot \u00b7 ' + (peer ? esc(peer.label) : 'peer not linked') + ' <small>queue</small></button>';
+    html += '<button type="button" class="demo-chip" data-demo="offline"' + (!peer ? ' disabled' : '') + '>' + (peer && !state.peerOnline ? 'Bring peer online' : 'Take peer offline') + '</button>';
+    html += '<button type="button" class="demo-chip" data-demo="open-invite">Open pairing bench</button>';
+    html += '<button type="button" class="demo-chip" data-demo="refresh">Pull queued with Refresh</button>';
+    html += '</div>';
+    html += '<div class="demo-hint">' + (state.sensorPaused ? 'Local sensor is paused: local runs stay blocked until resumed. ' : '') + (!peer ? 'Invite and pair a second device to test offline queueing and sync. ' : '') + 'Peer: ' + (peer ? (state.peerOnline ? 'online' : 'offline \u2014 queued runs remain on peer') : 'not linked') + ' \u00b7 queued: ' + state.pendingLocal.length + ' local, ' + state.pendingRemote.length + ' peer.</div>';
+    els.demoDrawerBody.innerHTML = html;
+  }
+
+  function renderToolbar(view) {
+    if (els.rangeStart) { els.rangeStart.min = dateISOFromDay(0); els.rangeStart.max = dateISOFromDay(LAST_DAY); els.rangeStart.value = dateISOFromDay(state.rangeStartDay); }
+    if (els.rangeEnd) { els.rangeEnd.min = dateISOFromDay(0); els.rangeEnd.max = dateISOFromDay(LAST_DAY); els.rangeEnd.value = dateISOFromDay(state.rangeEndDay); }
+    if (els.rangePresets) {
+      Array.prototype.forEach.call(els.rangePresets.querySelectorAll('button[data-preset]'), function (b) {
+        b.setAttribute('aria-pressed', b.getAttribute('data-preset') === state.rangePreset ? 'true' : 'false');
+      });
+    }
+    if (els.binControls) {
+      Array.prototype.forEach.call(els.binControls.querySelectorAll('button[data-bin]'), function (b) {
+        b.setAttribute('aria-pressed', Number(b.getAttribute('data-bin')) === state.binMin ? 'true' : 'false');
+      });
+    }
+    if (els.plotMode) {
+      Array.prototype.forEach.call(els.plotMode.querySelectorAll('button[data-mode]'), function (b) {
+        var mode = b.getAttribute('data-mode') === '48' ? state.doublePlot : !state.doublePlot;
+        b.setAttribute('aria-pressed', mode ? 'true' : 'false');
+      });
+    }
+    if (els.sourceFilter) {
+      var p = primarySource(), peer = peerSource();
+      var slots = peer ? [['both', 'Both', null], ['primary', p.label, p.hue], ['peer', peer.label, peer.hue]] : [['both', p.label + ' only', p.hue]];
+      els.sourceFilter.innerHTML = slots.map(function (sl) {
+        return '<button type="button" data-filter="' + sl[0] + '" aria-pressed="' + (state.filter === sl[0] ? 'true' : 'false') + '">' +
+          (sl[2] ? '<span class="swatch-dot" style="background:' + (sl[2] === 'teal' ? 'var(--teal)' : 'var(--coral)') + '"></span>' : '') + esc(sl[1]) + '</button>';
+      }).join('');
+    }
+  }
+
+  function renderLegend(view) {
+    if (!els.legend) return;
+    var p = primarySource(), peer = peerSource();
+    var vis = view.visible;
+    var items = [];
+    vis.forEach(function (s) {
+      var sw = s.role === 'primary' ? 'sw-pc' : 'sw-phone';
+      items.push('<span class="legend-item"><span class="sw ' + sw + '"></span><strong>' + esc(s.label) + '</strong> <span class="muted">' + esc(s.platform) + ' \u00b7 ' + (s.role === 'primary' ? 'upper lane, solid bar' : 'lower lane, dotted fill') + '</span></span>');
+    });
+    items.push('<span class="legend-item"><span class="sw sw-quiet"></span>No input \u00b7 observed</span>');
+    items.push('<span class="legend-item"><span class="sw sw-missing"></span>Coverage unavailable</span>');
+    items.push('<span class="legend-item"><span class="sw sw-proxy"></span>Retrospective proxy \u00b7 indirect</span>');
+    if (vis.length === 2) items.push('<span class="legend-item"><span class="sw sw-both"></span>Both input in bin \u00b7 counts once</span>');
+    els.legend.innerHTML = items.join('');
+  }
+
+  function laneStateWords(s) {
+    switch (s) {
+      case 'input': return 'input observed';
+      case 'quiet': return 'observed, no input';
+      case 'missing': return 'coverage unavailable';
+      case 'proxy': return 'indirect historical proxy mark';
+      case 'none': return 'no proxy mark, rest unknown';
+      case 'future': return 'not yet recorded';
+      case 'unobserved': return 'unavailable, proxy off';
+      default: return s;
+    }
+  }
+  function cellAria(t, bin, vis, proxyCell) {
+    var parts = vis.map(function (s) { return s.label + ' ' + laneStateWords(laneInfo(s, t, bin).state); });
+    var dayS = dayParts(dayOf(t)).short + ' 2026';
+    return dayS + ', ' + clockHM(t) + ' to ' + clockHM(t + bin) + ': ' + parts.join('; ') + '.';
+  }
+
+  function renderGrid(view, options) {
+    if (!els.inner || !els.rows) return;
+    var bin = view.binMin, binsPerDay = view.binsPerDay, cols = view.displayCols, doublePlot = view.doublePlot;
+    var vis = view.visible;
+    els.inner.style.setProperty('--cols', cols);
+    els.inner.setAttribute('data-cols', cols);
+    els.inner.setAttribute('data-double', doublePlot ? '1' : '0');
+    var labels = doublePlot ? ['00', '06', '12', '18', '24', '30', '36', '42'] : ['00', '03', '06', '09', '12', '15', '18', '21'];
+    var ruler = labels.map(function (lb, i) {
+      return '<span class="' + (doublePlot && i === 4 ? 'wrap-label' : '') + '">' + lb + '</span>';
+    }).join('') + '<span class="ruler-end">' + (doublePlot ? '48' : '24') + '</span>';
+    if (els.ruler) els.ruler.innerHTML = ruler;
+
+    // plot caption
+    var filterLabel = vis.length === 1 ? vis[0].label + ' only' : 'both sources';
+    var cap = '<b>' + esc(view.rangeLabel) + '</b><span class="sep">/</span>Observed clock ' + OFFSET_LABEL +
+      '<span class="sep">/</span>' + bin + '-min bins<span class="sep">/</span>' + (doublePlot ? '48-h double plot' : '24-h plot') +
+      '<span class="sep">/</span>' + state.cadenceMin + '-min polling<span class="sep">/</span>' + esc(filterLabel);
+    if (els.plotCaption) els.plotCaption.innerHTML = cap;
+    if (els.plotExtra) els.plotExtra.innerHTML = '';
+
+    var html = '';
+    view.days.forEach(function (dayIdx, rowIdx) {
+      var dp = dayParts(dayIdx);
+      var weekStart = rowIdx > 0 && dayIdx % 7 === 0;
+      var proxyDay = dayIdx < 7;
+      var isToday = dayIdx === LAST_DAY;
+      html += '<div class="day-row' + (weekStart ? ' week-start' : '') + (proxyDay ? ' proxy-day' : '') + (isToday ? ' today-row' : '') + '" data-day="' + dayIdx + '">';
+      html += '<div class="day-label" title="' + esc(dayLong(dayIdx)) + '"><span class="dow">' + dp.dow + '</span><span class="dt">' + dp.dd + '</span><span class="mon">' + dp.mon + '</span></div>';
+      html += '<div class="row-grid" data-row="' + dayIdx + '">';
+      for (var col = 0; col < cols; col++) {
+        var half = col >= binsPerDay ? 1 : 0;
+        var localBin = col % binsPerDay;
+        var actualDay = dayIdx + half;
+        var outOfRange = half === 1 && (actualDay > state.rangeEndDay || actualDay > LAST_DAY);
+        if (outOfRange) {
+          html += '<button type="button" class="cell out-of-range" disabled tabindex="-1" aria-hidden="true"><span class="lane st-future' + (vis.length === 1 ? ' solo-lane' : '') + '"></span>' + (vis.length === 2 ? '<span class="lane st-future"></span>' : '') + '</button>';
+          continue;
+        }
+        var t = actualDay * 1440 + localBin * bin;
+        var isProxyCell = t < LIVE_START;
+        var proxyCellOn = isProxyCell && state.proxyOn;
+        var infos = vis.map(function (s) { return laneInfo(s, t, bin); });
+        var anyPartial = infos.some(function (x) { return x.partial; });
+        var cls = 'cell';
+        if (isProxyCell) cls += proxyCellOn ? ' proxy-cell' : ' unobserved-cell';
+        if (vis.length === 1) cls += ' solo';
+        if (doublePlot && half === 1 && localBin === 0) cls += ' wrap-midnight';
+        if (anyPartial) cls += ' partial';
+        if (t === state.selectedMin) cls += ' selected';
+        var lanes = '';
+        vis.forEach(function (s, i) {
+          var laneCls = 'lane lane-' + s.role + ' st-' + infos[i].state + (vis.length === 1 ? ' solo-lane' : '');
+          lanes += '<span class="' + laneCls + '"></span>';
+        });
+        html += '<button type="button" class="' + cls + '" data-min="' + t + '" aria-current="' + (t === state.selectedMin ? 'true' : 'false') + '" aria-label="' + esc(cellAria(t, bin, vis, proxyCellOn)) + '">' + lanes + '</button>';
+      }
+      html += '</div></div>';
+    });
+    els.rows.innerHTML = html;
+
+    var sig = [bin, doublePlot ? '48' : '24', state.rangeStartDay, state.rangeEndDay].join('|');
+    if (els.gridScroll && sig !== lastGridSig) { els.gridScroll.scrollLeft = 0; lastGridSig = sig; }
+
+    // proxy-week note
+    if (els.proxyNote) {
+      if (!view.hasProxyWeek) { els.proxyNote.hidden = true; els.proxyNote.innerHTML = ''; }
+      else {
+        els.proxyNote.hidden = false;
+        var ps = primarySource();
+        if (state.proxyOn) {
+          els.proxyNote.className = 'plot-proxy-note';
+          els.proxyNote.innerHTML = '<span><b>26 Oct\u20131 Nov: retrospective proxy only.</b> ' + esc(PLATFORMS[ps.platform].proxyNote) + ' Rings are never coverage or union input; live observation begins 2 Nov.</span><button type="button" class="btn ghost small" data-proxy-action="remove">Remove proxy</button>';
+        } else {
+          var cap = PLATFORMS[ps.platform].proxyCap;
+          if (cap === 'available') {
+            els.proxyNote.className = 'plot-proxy-note';
+            els.proxyNote.innerHTML = '<span><b>26 Oct\u20131 Nov: no live coverage.</b> You can add a retrospective ' + esc(PLATFORMS[ps.platform].proxyLabel.toLowerCase()) + ' tagged as indirect.</span><button type="button" class="btn small" data-proxy-action="add">Add retrospective proxy</button>';
+          } else {
+            els.proxyNote.className = 'plot-proxy-note';
+            els.proxyNote.innerHTML = '<span><b>26 Oct\u20131 Nov: no live coverage.</b> ' + esc(PLATFORMS[ps.platform].proxyNote) + '</span>';
+          }
+        }
+      }
+    }
+  }
+
+  // ---------- inspector ----------
+  function laneChip(info, src) {
+    switch (info.state) {
+      case 'input': return '<span class="chip ' + (src.role === 'primary' ? 'teal' : 'coral') + '">Input observed</span>';
+      case 'quiet': return '<span class="chip ghost">Observed \u00b7 no input</span>';
+      case 'missing': return '<span class="chip ghost">Coverage unavailable</span>';
+      case 'future': return '<span class="chip ghost">Not yet recorded</span>';
+      case 'proxy': return '<span class="chip ochre">Indirect proxy</span>';
+      case 'none': return '<span class="chip ghost">No proxy mark</span>';
+      case 'unobserved': return '<span class="chip ghost">Unobserved</span>';
+      default: return '';
+    }
+  }
+  function laneDetailHtml(src, info, t, bin, hidden) {
+    var hiddenNote = hidden ? ' <em>\u00b7 hidden by source filter, not in union</em>' : '';
+    var end = t + bin;
+    if (info.state === 'input') {
+      var runs = info.runs.map(function (r) {
+        return localClockRange(r.start, r.end);
+      }).join(', ');
+      var cwin = state.cadenceMin;
+      var winInput = Math.round(info.inputMin / cwin), winTotal = Math.round(bin / cwin), winObs = Math.round(info.covMin / cwin);
+      return '<b>' + winInput + ' of ' + winTotal + ' ' + cwin + '-min sampling windows</b> contained input in this bin \u00b7 ' +
+        (info.partial ? winObs + ' of ' + winTotal + ' observed (bin continues past simulated now 23:45)' : 'observed ' + winObs + ' of ' + winTotal) +
+        ' \u00b7 compressed run' + (info.runs.length > 1 ? 's' : '') + ': ' + esc(runs) + '. Windows report whether input occurred, not active minutes.' + hiddenNote;
+    }
+    if (info.state === 'quiet') {
+      var qc = state.cadenceMin, qObs = Math.round(info.covMin / qc), qTotal = Math.round(bin / qc);
+      return '<b>Observed ' + qObs + ' of ' + qTotal + ' ' + qc + '-min sampling windows \u00b7 no input reported.</b>' + (info.partial ? ' Bin continues past simulated now 23:45.' : '') + ' Foreground apps, display-on, idle timeout tails or agents alone are never counted as input.' + hiddenNote;
+    }
+    if (info.state === 'missing') {
+      var g = info.gap;
+      return '<b>' + bin + ' min not observed.</b> ' + (g ? esc(g.reason) + ' (' + localClockRange(g.start, g.end) + ' local)' : 'No coverage reported') + '. Unavailable is not zero \u2014 do not read this as no input.' + hiddenNote;
+    }
+    if (info.state === 'future') return 'After simulated now (23:45 local) \u2014 not yet observed.' + hiddenNote;
+    if (info.state === 'proxy') {
+      var cs = info.clusters.map(function (c) { return localClockRange(Math.max(c.start, t), Math.min(c.end, end)); }).join(', ');
+      return '<b>' + info.clusters.length + ' historical cluster' + (info.clusters.length > 1 ? 's' : '') + '</b> inside this bin (' + esc(cs) + '). Indirect timestamps only; never coverage, never union input.' + hiddenNote;
+    }
+    if (info.state === 'none') return 'Proxy week: no cluster in this bin. The rest of the week is unknown, not quiet.' + hiddenNote;
+    if (info.state === 'unobserved') return 'Outside live recording. Retrospective proxy is off; this week is unavailable, not zero.' + hiddenNote;
+    return '' + hiddenNote;
+  }
+  function renderInspector(view) {
+    if (!els.inspector) return;
+    var t = state.selectedMin, bin = state.binMin, end = t + bin;
+    var dayIdx = dayOf(t);
+    var proxyWeek = t < LIVE_START;
+    var vis = view.visible, all = state.sources;
+    var visIds = vis.map(function (s) { return s.id; });
+    var visibleInfos = vis.map(function (s) { return laneInfo(s, t, bin); });
+    var anyVisibleInput = visibleInfos.some(function (x) { return x.state === 'input'; });
+    var anyVisibleCov = visibleInfos.some(function (x) { return x.state === 'input' || x.state === 'quiet'; });
+    var topChip;
+    if (proxyWeek) topChip = '<span class="chip ochre">' + (state.proxyOn ? 'Proxy week \u00b7 no coverage' : 'Outside live coverage') + '</span>';
+    else if (anyVisibleInput) topChip = '<span class="chip dark">Occupied bin \u00b7 union</span>';
+    else if (anyVisibleCov) topChip = '<span class="chip ghost">No input in view</span>';
+    else topChip = '<span class="chip ghost">Unavailable</span>';
+
+    var rows = all.map(function (s) {
+      var info = laneInfo(s, t, bin);
+      var hidden = visIds.indexOf(s.id) < 0;
+      var rowCls = 'insp-row' + (info.state === 'missing' || info.state === 'unobserved' ? ' missing-row' : '');
+      return '<div class="' + rowCls + '" data-src="' + s.role + '">' +
+        '<span class="insp-mark ' + s.hue + '"></span>' +
+        '<div><div class="insp-src">' + esc(s.label) + ' <small>' + esc(s.platform) + ' \u00b7 ' + s.role + '</small>' + (hidden ? ' <span class="chip ghost">not in view</span>' : '') + '</div>' +
+        '<div class="insp-detail">' + laneDetailHtml(s, info, t, bin, hidden) + '</div></div>' +
+        '<div>' + laneChip(info, s) + '</div></div>';
+    }).join('');
+
+    var footCls = 'inspector-foot', footIco = '\u25c8';
+    var footHtml = '';
+    if (proxyWeek) {
+      footCls += ' warn';
+      footHtml = '<b>Retrospective week has no live coverage.</b> Proxy rings are sparse, indirect timestamps and are never counted as observed input, quiet, or occupied bins.';
+    } else if (anyVisibleInput) {
+      if (vis.length === 2 && visibleInfos.every(function (x) { return x.state === 'input'; })) {
+        footHtml = '<b>Union for visible sources: 1 distinct occupied bin.</b> Both devices show input in this coarse bin; it is counted once, and coarse overlap is not proof of simultaneous use or of one person\u2019s activity.';
+      } else {
+        var others = vis.filter(function (s, i) { return visibleInfos[i].state !== 'input'; });
+        var otherNote = others.length ? ' ' + others.map(function (s, i) {
+          var info = visibleInfos[vis.indexOf(s)];
+          return s.label + ' is ' + (info.state === 'missing' ? 'unavailable (unknown, not no input)' : info.state === 'quiet' ? 'observed with no input' : info.state);
+        }).join('; ') + '.' : '';
+        footHtml = '<b>Union for visible sources: 1 occupied bin.</b>' + esc(otherNote) + ' Occupied bins are not continuous active minutes.';
+      }
+    } else if (!anyVisibleCov) {
+      footCls += ' warn';
+      footHtml = '<b>No visible source observed this bin.</b> Hatched lanes are unavailable \u2014 not quiet, not zero, and never filled by imputation.';
+    } else {
+      footHtml = '<b>No visible source shows input in this bin.</b> Quiet cells mean observed with no input ticks; coarse bins are not proof of rest.';
+    }
+    if (all.some(function (s) { return visIds.indexOf(s.id) < 0; })) footHtml += ' <em>Hidden sources are excluded from the union.</em>';
+
+    els.inspector.innerHTML =
+      '<div class="panel-head"><div><div class="panel-kicker">Inspect \u00b7 selected bin</div>' +
+      '<div class="insp-date">' + esc(dayLong(dayIdx)) + '</div>' +
+      '<div class="insp-clock"><span>' + clockHM(t) + '\u2013' + clockHM(end) + ' local</span><span class="utc">\u00b7 ' + utcHM(t) + '\u2013' + utcHM(end) + ' UTC (offset ' + OFFSET_LABEL + ')</span></div></div>' +
+      '<div>' + topChip + '</div></div>' +
+      '<div class="insp-rule"></div>' + rows +
+      '<div class="' + footCls + '"><span class="mini-ico">' + footIco + '</span><span>' + footHtml + '</span></div>';
+  }
+
+  // ---------- link & capture ----------
+  function deviceLimit(src) {
+    return '<div class="device-limit"><b>' + esc(PLATFORMS[src.platform].captureTitle) + '.</b> ' + esc(PLATFORMS[src.platform].captureNote) + '</div>';
+  }
+  function renderLinkPanel(view) {
+    if (!els.linkPanel) return;
+    var p = primarySource(), peer = peerSource();
+    var html = '<div class="panel-head"><div><div class="panel-kicker">Link &amp; capture</div><h2 class="panel-title">' + (peer ? 'Two devices, one observed record.' : 'Recording locally on this device.') + '</h2></div></div>';
+    html += '<div class="device-list">';
+    html += '<div class="device-row"><span class="device-dot teal"></span><div><div class="device-name">' + esc(p.label) + '<small>' + esc(p.platform) + ' \u00b7 primary</small></div>' +
+      '<div class="device-sub">' + (state.sensorPaused ? 'Paused at 23:45 (simulated) \u00b7 no new local ticks accepted' : 'Recording \u00b7 polling every ' + state.cadenceMin + ' min (simulated)') + (state.pendingLocal.length ? ' \u00b7 ' + state.pendingLocal.length + ' run(s) queued locally' : '') + '</div></div>' +
+      '<div class="device-actions"><button type="button" class="rec-toggle' + (state.sensorPaused ? ' paused' : '') + '" data-action="toggle-sensor"><span class="rec-ico"></span>' + (state.sensorPaused ? 'Resume recording' : 'Pause recording') + '</button></div>' +
+      deviceLimit(p) + '</div>';
+    if (peer) {
+      html += '<div class="device-row"><span class="device-dot coral"></span><div><div class="device-name">' + esc(peer.label) + '<small>' + esc(peer.platform) + ' \u00b7 peer</small></div>' +
+        '<div class="device-sub">' + (state.peerOnline ? 'Linked \u00b7 online \u00b7 ' + (state.pendingRemote.length ? state.pendingRemote.length + ' run(s) queued on peer' : 'synced with host') : 'Offline \u00b7 ' + state.pendingRemote.length + ' run(s) staying on peer') + '</div></div>' +
+        '<div class="device-actions"><button type="button" class="btn ghost small" data-action="toggle-offline">' + (state.peerOnline ? 'Simulate offline' : 'Reconnect peer') + '</button></div>' +
+        deviceLimit(peer) + '</div>';
+    } else {
+      html += '<div class="device-row link-empty-row"><span class="device-dot coral" style="opacity:.45"></span><div><div class="device-name">No other device linked</div><div class="device-sub">This record shows only ' + esc(p.label) + '. Invite another platform to test pairing, offline queues and sync.</div></div><div class="device-actions"><button type="button" class="btn accent small" data-action="invite">Invite a device</button></div></div>';
+    }
+    html += '</div>';
+
+    html += '<div class="link-controls">';
+    html += '<div class="sim-strip"><span class="sim-label">Simulated inputs</span>' +
+      '<button type="button" class="sim-btn" data-sim="local"' + (state.sensorPaused ? ' disabled title="Resume recording first"' : '') + '>+ simulated input \u00b7 ' + esc(p.label) + '</button>' +
+      (peer ? '<button type="button" class="sim-btn" data-sim="peer">+ simulated input \u00b7 ' + esc(peer.label) + '</button>' : '') +
+      '</div>';
+    var q = [];
+    if (state.pendingLocal.length) q.push('<span class="queue-pill hot">' + state.pendingLocal.length + ' ready on ' + esc(p.label) + '</span>');
+    if (peer && state.pendingRemote.length) q.push('<span class="queue-pill hot">' + state.pendingRemote.length + ' waiting on ' + esc(peer.label) + (state.peerOnline ? '' : ' \u00b7 offline') + '</span>');
+    if (!q.length) q.push('<span class="queue-pill">No queued simulated input</span>');
+    q.push('<span>Press Refresh to pull ready runs. Dedupe keeps one copy.</span>');
+    html += '<div class="queue-readout">' + q.join('') + '</div>';
+
+    var proxyCap = PLATFORMS[p.platform].proxyCap;
+    html += '<div class="link-meta">';
+    html += '<label>Sampling cadence (simulated) <select class="input" id="cadence-select" aria-label="Sampling cadence in minutes">' +
+      [1, 5, 15].map(function (c) { return '<option value="' + c + '"' + (state.cadenceMin === c ? ' selected' : '') + '>' + c + ' min</option>'; }).join('') + '</select></label>';
+    if (proxyCap === 'available' && !state.proxyOn) html += '<button type="button" class="btn ghost small" data-action="add-proxy">Add retrospective proxy</button>';
+    if (proxyCap !== 'available') html += '<span class="chip ghost" title="' + esc(PLATFORMS[p.platform].proxyNote) + '">Proxy ' + proxyCap + ' on ' + esc(p.platform) + '</span>';
+    if (state.proxyOn) html += '<span class="chip ochre">Proxy week on \u00b7 indirect</span>';
+    html += '</div>';
+    html += '<div class="never-strip"><b>Records only:</b> source pseudonym, UTC timestamp, observed offset (' + OFFSET_LABEL + '), poll cadence, input/no-input sample state. <b>Never:</b> keystrokes, cursor position, window titles, URLs, app identity or page contents. Foreground, display-on, idle timeout tails or agents alone are never input.</div>';
+    html += '</div>';
+    els.linkPanel.innerHTML = html;
+  }
+
+  // ---------- sampling tape ----------
+  function tapeWindow() {
+    for (var i = 0; i < TAPE_WINDOWS.length; i++) if (TAPE_WINDOWS[i].id === state.tapeId) return TAPE_WINDOWS[i];
+    return TAPE_WINDOWS[0];
+  }
+  function clockOfDay(min) {
+    var m = ((min % 1440) + 1440) % 1440;
+    return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60);
+  }
+  function renderTape() {
+    if (!els.tapePanel) return;
+    var win = tapeWindow();
+    var c = state.cadenceMin;
+    var wStart = win.day * 1440 + win.start, wEnd = win.day * 1440 + win.end;
+    var vis = visibleSources();
+    var slots = Math.round((wEnd - wStart) / c);
+    var tickEvery = (win.end - win.start) > 480 ? 120 : 60;
+    var tickCount = Math.round((win.end - win.start) / tickEvery);
+    var axis = '';
+    for (var i = 0; i < tickCount; i++) axis += '<span>' + clockOfDay(win.start + i * tickEvery) + '</span>';
+
+    var rows = vis.map(function (src) {
+      var sampled = pollRuns(src, c);
+      var polls = '';
+      for (var k = 0; k < slots; k++) {
+        var t = wStart + k * c, pe = Math.min(t + c, wEnd);
+        var cls = 'poll', label = '';
+        if (t >= NOW_MIN) { cls += ' future'; label = 'after simulated now'; }
+        else {
+          var cov = overlapMinutes(src.observed, t, pe);
+          if (cov <= 0) { cls += ' missing'; label = 'unavailable'; }
+          else if (overlapsAny(sampled, t, pe)) { cls += ' input p-' + src.role; label = 'input'; }
+          else { cls += ' quiet'; label = 'quiet, observed'; }
+        }
+        polls += '<span class="' + cls + '" title="' + clockOfDay(t) + '\u2013' + clockOfDay(pe) + ' \u00b7 ' + label + '"></span>';
+      }
+      var inWin = [];
+      sampled.forEach(function (r) {
+        var a = Math.max(r.start, wStart), b = Math.min(r.end, wEnd);
+        if (b > a) inWin.push({ start: a, end: b });
+      });
+      var gapPills = '';
+      src.gaps.forEach(function (g) {
+        var a = Math.max(g.start, wStart), b = Math.min(g.end, wEnd);
+        if (b > a) gapPills += '<span class="run-pill gap">' + esc(src.label) + ' \u00b7 unavailable ' + localClockRange(a, b) + ' \u00b7 ' + Math.round((b - a) / c) + ' \u00d7 ' + c + '-min sampling windows unavailable \u00b7 not zero</span>';
+      });
+      var runPills = inWin.slice(0, 5).map(function (r) {
+        return '<span class="run-pill ' + (src.role === 'primary' ? 'teal' : 'coral') + '"><b>' + esc(src.label) + '</b> \u00b7 run ' + localClockRange(r.start, r.end) + ' \u00b7 ' + Math.round((r.end - r.start) / c) + ' \u00d7 ' + c + '-min sampling windows with input</span>';
+      }).join('');
+      if (inWin.length > 5) runPills += '<span class="run-pill">+' + (inWin.length - 5) + ' more run' + (inWin.length - 5 > 1 ? 's' : '') + '</span>';
+      if (!inWin.length) runPills = '<span class="run-pill gap">No input runs in this window \u00b7 quiet is not stored as activity</span>';
+      return '<div class="tape-row"><div class="tape-src"><span class="nm"><span class="sw ' + (src.role === 'primary' ? 'sw-pc' : 'sw-phone') + '"></span>' + esc(src.label) + '</span><span class="meta">' + esc(src.platform) + ' \u00b7 ' + slots + ' polls \u00d7 ' + c + ' min</span></div>' +
+        '<div class="tape-track-wrap"><div class="tape-track" style="--polls:' + slots + '" role="img" aria-label="Simulated poll track for ' + esc(src.label) + ' from ' + clockOfDay(win.start) + ' to ' + clockOfDay(win.end) + ' at ' + c + '-minute polls">' + polls + '</div>' +
+        '<div class="tape-axis" style="--ticks:' + tickCount + '">' + axis + '</div>' +
+        '<div class="tape-runs">' + runPills + gapPills + '</div></div></div>';
+    }).join('');
+
+    var whtml = '<div class="panel-head"><div><div class="panel-kicker">Sampling tape \u00b7 what is actually recorded</div><h2 class="panel-title">Polls, then lossless runs. Nothing else.</h2>' +
+      '<p class="panel-note" style="margin:6px 0 0;max-width:760px">Each tick below is one simulated ' + c + '-minute sampling window (poll) for a source in view at the chosen polling cadence. Consecutive equal input windows merge into one compressed run; a run counts sampling windows with input, not active minutes. Quiet is reconstructed as observed coverage minus input runs; runs break at every gap and are never bridged.</p></div>' +
+      '<div class="tape-controls"><label class="sr-only" for="tape-window">Sampling tape window</label><select id="tape-window" class="input">' +
+      TAPE_WINDOWS.map(function (w) { return '<option value="' + w.id + '"' + (w.id === state.tapeId ? ' selected' : '') + '>' + esc(w.label) + '</option>'; }).join('') +
+      '</select></div></div>';
+    whtml += '<div class="tape-rows">' + rows + '</div>';
+    whtml += '<div class="tape-fields"><span><b>Stored fields</b> <span class="field-chips">' +
+      ['source_id', 'state', 'start_utc', 'end_utc', 'utc_offset', 'cadence_seconds'].map(function (f) { return '<span class="field-chip">' + f + '</span>'; }).join('') +
+      '</span></span><span><b>Never stored</b> <span class="field-chips">' +
+      ['keystrokes', 'cursor position', 'window titles', 'URLs', 'app identity', 'page contents'].map(function (f) { return '<span class="field-chip never">' + f + '</span>'; }).join('') +
+      '</span></span><span>No diaries or manual timers feed this record. Dotted ticks fall after simulated now (23:45); hatched ticks are unavailable, not quiet.</span></div>';
+    els.tapePanel.innerHTML = whtml;
+  }
+
+  // ---------- main render ----------
+  function renderAtlasSummary(view) {
+    if (!els.atlasSummary) return;
+    var s = view.summary, gaps = liveViewSummary(), vis = view.visible;
+    var sub = [];
+    gaps && vis.forEach(function (src) {
+      if (gaps[src.id]) sub.push(esc(src.label) + ' has ' + gaps[src.id] + ' gap bin' + (gaps[src.id] === 1 ? '' : 's'));
+    });
+    if (state.proxyOn && view.hasProxyWeek) sub.push('proxy marks are indirect, never coverage');
+    if (!sub.length) sub.push('no live coverage gaps in this view');
+    els.atlasSummary.innerHTML = '<div class="readout-main"><span>Observed union</span><strong>' + s.union_occupied_bins + '</strong><span>occupied ' + view.binMin + '-min bins \u00b7 ' + view.days.length + ' days</span></div>' +
+      '<div class="readout-sub">' + sub.join(' \u00b7 ') + '. Occupied bins are not continuous active time.</div>';
+    if (els.atlasSubtitle) els.atlasSubtitle.textContent = 'Mon 26 Oct \u2013 Sun 29 Nov 2026 \u00b7 simulated now Sun 29 Nov, 23:45 local (' + OFFSET_LABEL + ') \u00b7 ' + vis.length + ' source' + (vis.length === 1 ? '' : 's') + ' in view';
+  }
+  function renderAll(options) {
+    options = options || {};
+    normalizeSelection();
+    var view = computeView();
+    lastView = view;
+    renderTopbar(view);
+    renderAtlasSummary(view);
+    renderToolbar(view);
+    renderLegend(view);
+    renderGrid(view, options);
+    renderInspector(view);
+    renderLinkPanel(view);
+    renderTape();
+    if (hooks.afterRender) hooks.afterRender(state, view);
+    if (options.focusGrid && els.rows) {
+      var sel = els.rows.querySelector('.cell.selected');
+      if (sel) { try { sel.focus({ preventScroll: true }); } catch (e) { sel.focus(); } }
+    }
+  }
+
+  // ---------- toast, copy, download ----------
+  function toast(msg, tone) {
+    if (!els.toastRegion) return;
+    while (els.toastRegion.children.length >= 3) els.toastRegion.removeChild(els.toastRegion.firstChild);
+    var el = document.createElement('div');
+    el.className = 'toast' + (tone === 'error' ? ' error' : '');
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<span class="t-ico">' + (tone === 'error' ? '\u26a0' : '\u25c8') + '</span><span>' + esc(msg) + '</span>';
+    els.toastRegion.appendChild(el);
+    setTimeout(function () { el.classList.add('out'); setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 300); }, 4600);
+  }
+  function copyText(text, what) {
+    var done = function () { toast((what || 'Text') + ' copied to clipboard (demo value, inert).'); };
+    var fallback = function () {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+        done();
+      } catch (e) { toast('Select the text to copy: ' + text); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  // ---------- pairing bench ----------
+  function currentCode() { return DEMO_CODES[pairUI.codeIndex % DEMO_CODES.length]; }
+  function newPairCode() {
+    pairUI.codeIndex = (pairUI.codeIndex + 1) % DEMO_CODES.length;
+    pairUI.error = '';
+    renderInvite();
+  }
+  function pseudoQrSvg(text, opts) {
+    opts = opts || {};
+    var n = opts.size || 25, seed = 2166136261;
+    for (var i = 0; i < text.length; i++) { seed ^= text.charCodeAt(i); seed = Math.imul(seed, 16777619) >>> 0; }
+    var rng = mulberry32(seed);
+    var grid = [];
+    for (var y = 0; y < n; y++) { grid.push([]); for (var x = 0; x < n; x++) grid[y].push(0); }
+    function finder(ox, oy) {
+      for (var yy = -1; yy <= 7; yy++) for (var xx = -1; xx <= 7; xx++) {
+        var gx = ox + xx, gy = oy + yy;
+        if (gx < 0 || gy < 0 || gx >= n || gy >= n) continue;
+        var on = (xx >= 0 && xx <= 6 && yy >= 0 && yy <= 6) && (xx === 0 || xx === 6 || yy === 0 || yy === 6 || (xx >= 2 && xx <= 4 && yy >= 2 && yy <= 4));
+        grid[gy][gx] = on ? 1 : 0;
+      }
+    }
+    finder(0, 0); finder(n - 7, 0); finder(0, n - 7);
+    for (var k = 8; k < n - 8; k++) { grid[6][k] = k % 2 === 0 ? 1 : 0; grid[k][6] = k % 2 === 0 ? 1 : 0; }
+    for (var y2 = 0; y2 < n; y2++) for (var x2 = 0; x2 < n; x2++) {
+      var inFinder = (x2 < 8 && y2 < 8) || (x2 >= n - 8 && y2 < 8) || (x2 < 8 && y2 >= n - 8);
+      if (inFinder || x2 === 6 || y2 === 6) continue;
+      grid[y2][x2] = rng() < 0.46 ? 1 : 0;
+    }
+    var q = opts.quiet == null ? 2 : opts.quiet, total = n + q * 2;
+    var rects = '';
+    for (var yy2 = 0; yy2 < n; yy2++) for (var xx2 = 0; xx2 < n; xx2++) {
+      if (grid[yy2][xx2]) rects += '<rect x="' + (xx2 + q) + '" y="' + (yy2 + q) + '" width="1" height="1"/>';
+    }
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + total + ' ' + total + '" shape-rendering="crispEdges" role="img" aria-label="Simulated QR code for demo pairing code ' + esc(text) + '">' +
+      '<rect width="' + total + '" height="' + total + '" fill="' + (opts.bg || '#ffffff') + '"/><g fill="' + (opts.fg || '#13201D') + '">' + rects + '</g></svg>';
+  }
+  function openInvite() {
+    var peer = peerSource();
+    pairUI.platform = peer ? peer.platform : (PLATFORMS[primarySource().platform].className === 'mobile' ? 'Windows' : 'Android');
+    pairUI.tab = 'scan'; pairUI.error = ''; pairUI.status = 'idle'; pairUI.codeIndex = 0; pairUI.busy = false;
+    renderInvite();
+    if (els.inviteDialog && !els.inviteDialog.open) els.inviteDialog.showModal();
+  }
+  function renderInvite() {
+    if (!els.inviteDialog) return;
+    var p = primarySource(), peer = peerSource();
+    var meta = PLATFORMS[pairUI.platform];
+    var code = currentCode();
+    var title = pairUI.status === 'success' ? (build === 'participant' ? 'Pairing complete' : 'Device link complete') : (peer ? 'Invite or re-pair a device' : 'Invite another platform');
+    var body = '';
+    if (pairUI.status === 'success') {
+      var res = pairUI.result || {};
+      body = '<div class="pair-success"><div class="success-mark">' + checkSvg() + '</div>' +
+        '<h3>' + (res.alreadyLinked ? 'Already linked \u2014 no duplicates.' : 'Device linked.') + '</h3>' +
+        '<p>' + (res.alreadyLinked
+          ? esc(res.peerLabel) + ' (' + esc(res.platform) + ') was already the peer source. Existing synced samples and queued runs are intact; nothing was duplicated.'
+          : esc(res.peerLabel) + ' (' + esc(res.platform) + ') joined as the peer source' + (res.replaced ? ', replacing the previous peer label and simulated series' : '') + '.') + '</p>' +
+        '<div class="next-box">' + (res.waiting > 0
+          ? '<b>' + res.waiting + ' compressed input run' + (res.waiting > 1 ? 's are' : ' is') + ' waiting</b> (' + res.waitingLocal + ' on ' + esc(p.label) + ', ' + res.waitingPeer + ' on ' + esc(res.peerLabel) + '). Refresh pulls them into the tail of today\u2019s row; nothing is sent anywhere.'
+          : 'No new runs were queued. Use <b>Refresh</b> in the app after simulating new inputs to pull and deduplicate them.') + '</div>' +
+        '<p class="panel-note">Both devices can be open at once. While the peer is offline, new peer runs wait on it; reconnecting and pressing Refresh merges each run once.</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn primary" data-pair-action="refresh-close">Refresh &amp; pull now</button><button type="button" class="btn ghost" data-pair-action="close-success">Close \u2014 I will press Refresh</button></div></div>';
+    } else {
+      body = '<div class="pair-grid">' +
+        '<div class="pair-col host"><div class="pair-col-kicker"><span class="step-no">Host \u00b7 this device</span><span class="chip ghost">' + esc(p.platform) + '</span></div>' +
+        '<h3>' + esc(p.label) + ' shows the way in</h3><p>Keep this panel open on the host while the other device joins. Nothing is transmitted: the code and QR are inert.</p>' +
+        '<div class="pair-host-top"><div><div class="qr-box">' + pseudoQrSvg(code) + '</div><div class="qr-caption">Simulated QR \u00b7 not scannable</div></div>' +
+        '<div class="invite-facts">' +
+        '<div class="fact-line"><span class="k">Short pairing code</span><span class="v"><strong id="invite-code">' + code + '</strong><button type="button" class="copy-btn" data-copy="' + code + '" data-copylabel="Pairing code">Copy</button></span></div>' +
+        '<div class="fact-line"><span class="k">Manual pairing address (inert)</span><span class="v">' + INERT_ADDRESS + '<button type="button" class="copy-btn" data-copy="' + INERT_ADDRESS + '" data-copylabel="Address">Copy</button></span></div>' +
+        '<div class="fact-line"><span class="k">Short install URL (inert)</span><span class="v">' + INERT_INSTALL + '<button type="button" class="copy-btn" data-copy="' + INERT_INSTALL + '" data-copylabel="Install URL">Copy</button></span></div>' +
+        '</div></div>' +
+        '<ol class="invite-steps"><li><span class="num">1</span><span>On the other device, open the short install link (or install the preview app) and choose <b>Pair a device</b>.</span></li>' +
+        '<li><span class="num">2</span><span>Scan this simulated QR, or switch to <b>No camera</b> and enter the inert address plus short code.</span></li>' +
+        '<li><span class="num">3</span><span>Pairing adds one peer source. Press <b>Refresh</b> to pull queued runs; pressing it twice adds nothing twice.</span></li></ol>' +
+        '<div class="host-security">Demo-only values use reserved <span class="mono">.invalid</span> / <span class="mono">192.0.2.10</span> addresses. In a real build a QR would carry a private, expiring token; here it never calls a server and no camera is requested. <button type="button" class="copy-btn" data-pair-action="new-code" style="margin-left:4px">New code</button></div>' +
+        '</div>' +
+        '<div class="pair-col peer"><div class="pair-col-kicker"><span class="step-no">Other device \u00b7 simulated peer</span><span class="chip ghost">' + esc(meta.className === 'desktop' ? 'desktop' : 'handheld') + '</span></div>' +
+        '<h3>' + esc(deviceLabel(pairUI.platform, 'peer', p.platform)) + '</h3>' +
+        '<p style="margin-top:4px"><b>Install:</b> <span class="mono" style="font-size:11px">' + INERT_INSTALL + '</span> <button type="button" class="copy-btn" data-copy="' + INERT_INSTALL + '" data-copylabel="Install URL">Copy</button> \u2014 ' + esc(meta.install) + '</p>' +
+        '<p style="margin-top:6px;font-size:11.5px;color:var(--muted)"><b>Collection limit (simulated):</b> ' + esc(meta.captureNote) + '</p>' +
+        '<p style="margin-top:4px;font-size:11.5px;color:var(--muted)"><b>Retrospective proxy:</b> ' + esc(meta.proxyCap) + ' \u2014 ' + esc(meta.proxyNote) + '</p>' +
+        '<div class="peer-tabs" role="tablist" aria-label="Peer pairing method"><button type="button" role="tab" aria-pressed="' + (pairUI.tab === 'scan' ? 'true' : 'false') + '" data-peer-tab="scan">Simulated scanner</button><button type="button" role="tab" aria-pressed="' + (pairUI.tab === 'manual' ? 'true' : 'false') + '" data-peer-tab="manual">No camera \u00b7 enter manually</button></div>';
+      if (pairUI.tab === 'scan') {
+        body += '<div class="scanner-stage"><div class="viewfinder">' + pseudoQrSvg(code, { fg: '#7A968C', bg: 'transparent', quiet: 2 }) +
+          '<span class="ghost-qr"></span><span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span><span class="scanline"></span></div>' +
+          '<div class="scanner-note">Simulated viewfinder \u00b7 no camera access</div>' +
+          '<button type="button" class="btn primary" data-pair-action="scan" style="width:100%;justify-content:center">Simulate scanning the host QR</button></div>' +
+          '<p class="peer-footnote">No camera, microphone, permission prompt or image is used. The scanner only proves the pairing layout.</p>' +
+          '<p class="peer-footnote">Prefer no camera? Switch to the manual tab and type the 4-character code shown on the host \u2014 wrong codes are rejected cleanly.</p>';
+      } else {
+        body += '<form class="peer-form" id="manual-pair-form" autocomplete="off" novalidate>' +
+          '<div class="field"><label for="manual-address">Pairing address (inert)</label><input id="manual-address" name="address" type="text" inputmode="url" placeholder="' + INERT_ADDRESS + '" aria-describedby="manual-hint" spellcheck="false"></div>' +
+          '<div class="field"><label for="manual-code">Short pairing code</label><input id="manual-code" name="code" type="text" inputmode="text" placeholder="4 characters, e.g. K7Q2" maxlength="7" aria-describedby="manual-hint" spellcheck="false" autocomplete="off"></div>' +
+          '<div class="field-hint" id="manual-hint">Use the inert address on the host and its current 4-character code. Demo codes are case-insensitive; try a wrong code first to see recovery.</div>' +
+          '<button type="submit" class="btn primary" style="justify-content:center;margin-top:2px">Pair with code</button>' +
+          '<div id="pair-error" class="inline-alert error" role="alert" hidden></div>' +
+          '</form>' +
+          '<p class="peer-footnote">No camera? This manual path is complete on its own. A wrong or missing code changes nothing on the host; the host\u2019s <b>New code</b> button invalidates the previous demo code.</p>';
+      }
+      body += '</div></div>';
+    }
+    els.inviteDialog.innerHTML = '<div class="modal-frame">' +
+      '<div class="modal-head"><div><div class="modal-kicker">Pairing bench \u00b7 simulated \u00b7 zero network</div><h2 class="modal-title" id="invite-title">' + esc(title) + '</h2>' +
+      '<p class="modal-sub">' + (pairUI.status === 'success' ? 'Pairing changed only this local demo state.' : 'Both sides are shown open at once. Values are harmless inert placeholders using reserved .invalid / 192.0.2.10 ranges; no real pairing call is made.') + '</p></div>' +
+      '<button type="button" class="modal-close" data-close-dialog aria-label="Close pairing bench">\u00d7</button></div>' +
+      '<div class="modal-body">' + (pairUI.status === 'success' ? body : '<div class="pair-platform"><span class="tool-label">Other platform</span><div class="platform-chips" role="group" aria-label="Other device platform">' +
+        Object.keys(PLATFORMS).map(function (k) {
+          return '<button type="button" class="platform-chip" data-pf="' + k + '" aria-pressed="' + (pairUI.platform === k ? 'true' : 'false') + '"><span class="p-ico">' + PLATFORMS[k].ico + '</span>' + k + '</button>';
+        }).join('') + '</div></div>' + body) + '</div></div>';
+    if (pairUI.tab === 'manual' && pairUI.status !== 'success') {
+      wireManualForm();
+      if (pairUI.error) showPairError(pairUI.error);
+    }
+  }
+  function checkSvg() {
+    return '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+  function wireManualForm() {
+    var form = $('manual-pair-form');
+    if (!form) return;
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      // If the user resubmits after an error, use the current field values.
+      pairUI.error = '';
+      submitManualPair();
+    });
+    Array.prototype.forEach.call(form.querySelectorAll('input'), function (inp) {
+      inp.addEventListener('input', function () {
+        inp.removeAttribute('aria-invalid');
+        var box = $('pair-error');
+        if (box) box.hidden = true;
+      });
+    });
+  }
+  function showPairError(msg) {
+    pairUI.error = msg;
+    var box = $('pair-error');
+    if (!box) return;
+    box.hidden = false;
+    box.textContent = msg;
+    box.classList.remove('shake');
+    void box.offsetWidth;
+    box.classList.add('shake');
+    var c = $('manual-code'), a = $('manual-address');
+    if (c) c.setAttribute('aria-invalid', 'true');
+    if (a) a.setAttribute('aria-invalid', msg.indexOf('address') >= 0 || msg.indexOf('Address') >= 0 ? 'true' : 'false');
+  }
+  function submitManualPair() {
+    var a = $('manual-address'), c = $('manual-code');
+    if (!a || !c) return;
+    var addr = a.value.trim(), code = c.value.trim().toUpperCase();
+    if (!addr && !code) { showPairError('Enter the inert pairing address and the 4-character code shown on the host.'); return; }
+    if (addr !== INERT_ADDRESS) { showPairError('Address not recognized in this demo. Use the inert address shown on the host: ' + INERT_ADDRESS); return; }
+    if (!code) { showPairError('Enter the 4-character pairing code shown on the host.'); return; }
+    if (code.replace(/[-\s]/g, '') !== currentCode()) { showPairError('Code not recognized. Check the 4 characters shown on the host, or generate a new code on the host and try again.'); return; }
+    completePair();
+  }
+  function queueSlot(role) {
+    var dayBase = LAST_DAY * 1440;
+    var slotKey = role === 'primary' ? 'slotLocal' : 'slotPeer';
+    var slots = role === 'primary' ? LOCAL_SLOTS : PEER_SLOTS;
+    var idx = state[slotKey];
+    if (idx >= slots.length) return null;
+    state[slotKey] = idx + 1;
+    var sl = slots[idx];
+    return { start: dayBase + sl[0], end: dayBase + sl[0] + sl[1] };
+  }
+  function completePair() {
+    var existing = peerSource();
+    var platform = pairUI.platform;
+    var result;
+    if (existing && existing.platform === platform) {
+      state.peerOnline = true;
+      pairUI.status = 'success';
+      pairUI.result = {
+        alreadyLinked: true, platform: platform, peerLabel: existing.label,
+        waiting: state.pendingLocal.length + state.pendingRemote.length,
+        waitingLocal: state.pendingLocal.length, waitingPeer: state.pendingRemote.length, replaced: false
+      };
+    } else {
+      var replaced = !!existing;
+      state.platformPeer = platform;
+      state.peerLinked = true;
+      state.peerOnline = true;
+      if (existing) {
+        state.sources = state.sources.filter(function (s) { return s.role !== 'peer'; });
+        state.pendingRemote = [];
+        state.slotPeer = 0;
+      }
+      var src = makeSource(state, 'peer', platform);
+      state.sources.push(src);
+      normalizeFilter();
+      if (state.filter === 'peer') state.filter = 'both';
+      var q1 = queueSlot('primary'); if (q1) state.pendingLocal.push(q1);
+      var q2 = queueSlot('peer'); if (q2) state.pendingRemote.push(q2);
+      pairUI.status = 'success';
+      pairUI.result = {
+        alreadyLinked: false, platform: platform, peerLabel: src.label,
+        waiting: state.pendingLocal.length + state.pendingRemote.length,
+        waitingLocal: state.pendingLocal.length, waitingPeer: state.pendingRemote.length, replaced: replaced
+      };
+    }
+    renderInvite();
+    renderAll();
+  }
+
+  // ---------- refresh, sync, simulated inputs ----------
+  function mergePending(src, queue) {
+    var added = 0;
+    var existing = {};
+    src.baseRuns.forEach(function (r) { existing[r.start + '|' + r.end] = true; });
+    queue.forEach(function (r) {
+      var k = r.start + '|' + r.end;
+      if (!existing[k]) { existing[k] = true; src.baseRuns.push({ start: r.start, end: r.end }); added++; }
+    });
+    if (added) {
+      src.baseRuns.sort(function (a, b) { return a.start - b.start; });
+      src.cache = {};
+    }
+    return added;
+  }
+  function refreshNow() {
+    var p = primarySource(), peer = peerSource();
+    var pulledLocal = 0, pulledRemote = 0, blockedLocal = false;
+    if (state.pendingLocal.length) {
+      if (state.sensorPaused) blockedLocal = true;
+      else { pulledLocal = mergePending(p, state.pendingLocal); state.pendingLocal = []; }
+    }
+    var offlineBlocked = false;
+    if (peer && state.pendingRemote.length) {
+      if (!state.peerOnline) offlineBlocked = true;
+      else { pulledRemote = mergePending(peer, state.pendingRemote); state.pendingRemote = []; }
+    }
+    state.refreshCount++;
+    state.lastSyncMin = NOW_MIN;
+    if (pulledLocal || pulledRemote) {
+      var newT = Math.floor((NOW_MIN - 30) / state.binMin) * state.binMin;
+      var minT = state.rangeStartDay * 1440, maxT = (state.rangeEndDay + 1) * 1440;
+      if (newT >= minT && newT < maxT) state.selectedMin = newT;
+    }
+    var msgs = [];
+    if (pulledLocal) msgs.push(pulledLocal + ' run' + (pulledLocal > 1 ? 's' : '') + ' pulled from ' + p.label);
+    if (pulledRemote) msgs.push(pulledRemote + ' run' + (pulledRemote > 1 ? 's' : '') + ' pulled from ' + (peer ? peer.label : 'peer'));
+    if (blockedLocal) msgs.push('Local sensor is paused \u2014 ' + state.pendingLocal.length + ' local run(s) remain queued');
+    if (offlineBlocked) msgs.push((peer ? peer.label : 'Peer') + ' is offline \u2014 ' + state.pendingRemote.length + ' run(s) stay on the peer');
+    if (!msgs.length) msgs.push('Already up to date \u2014 no duplicate samples added');
+    toast('Refresh: ' + msgs.join(' \u00b7 ') + '.');
+    renderAll();
+  }
+  function simulateUse(role) {
+    var p = primarySource(), peer = peerSource();
+    if (role === 'primary' || role === 'local') {
+      if (state.sensorPaused) { toast('Sensor paused \u2014 resume recording before adding local input.'); return; }
+      var sl = queueSlot('primary');
+      if (!sl) { toast('The four demo slots near 23:45 are full. Use Reset to replay.'); return; }
+      state.pendingLocal.push(sl);
+      toast('Queued simulated input slot ' + clockHM(sl.start) + '\u2013' + clockHM(sl.end) + ' (' + (sl.end - sl.start) + '-min span) on ' + p.label + '. Press Refresh to pull its ' + state.cadenceMin + '-min sampling windows.');
+    } else {
+      if (!peer) { toast('Pair a peer device before simulating peer input.'); return; }
+      var sl2 = queueSlot('peer');
+      if (!sl2) { toast('The four demo slots near 23:45 are full. Use Reset to replay.'); return; }
+      state.pendingRemote.push(sl2);
+      toast('Queued simulated input slot ' + clockHM(sl2.start) + '\u2013' + clockHM(sl2.end) + ' (' + (sl2.end - sl2.start) + '-min span) on ' + peer.label + '.' + (state.peerOnline ? ' Press Refresh to sync its ' + state.cadenceMin + '-min sampling windows.' : ' Peer offline \u2014 it stays on the phone until reconnect + Refresh.'));
+    }
+    renderAll();
+  }
+  function toggleOffline() {
+    var peer = peerSource();
+    if (!peer) return;
+    state.peerOnline = !state.peerOnline;
+    if (state.peerOnline) toast('Peer back online. ' + (state.pendingRemote.length ? state.pendingRemote.length + ' queued run(s) wait for Refresh.' : 'Press Refresh to check for new samples.'));
+    else toast('Peer offline (simulated). New peer input will queue on the phone; local recording continues.');
+    renderAll();
+  }
+  function toggleSensor() {
+    state.sensorPaused = !state.sensorPaused;
+    if (state.sensorPaused) toast('Local sensor paused at simulated 23:45. No new local runs are accepted while paused.');
+    else toast('Local sensor resumed. Ready to pull any queued local runs.');
+    renderAll();
+  }
+  function setCadence(c) {
+    state.cadenceMin = Number(c);
+    toast('Sampling cadence set to ' + c + ' min. Display bins stay ' + state.binMin + ' min; graph, inspector and exports recompute.');
+    renderAll();
+  }
+  function enableProxy(on, silent) {
+    var p = primarySource();
+    if (on && PLATFORMS[p.platform].proxyCap !== 'available') { toast(PLATFORMS[p.platform].proxyNote); return; }
+    state.proxyOn = !!on;
+    if (on) {
+      if (state.rangeStartDay >= 7) { state.rangeStartDay = 0; state.rangePreset = '5w'; }
+      if (!silent) toast('Retrospective proxy week added (26 Oct\u20131 Nov): ' + PLATFORMS[p.platform].proxyLabel + '. Indirect timestamps only; never coverage.');
+    } else {
+      if (state.rangeStartDay < 7) { state.rangeStartDay = 7; state.rangeEndDay = Math.max(state.rangeEndDay, 34); state.rangePreset = (state.rangeStartDay === 21) ? '14d' : '4w'; }
+      if (!silent) toast('Retrospective proxy removed; proxy week is no longer marked.');
+    }
+    normalizeSelection();
+    renderAll();
+  }
+
+  // ---------- setup reset (used by personal build) ----------
+  function applySetup(cfg) {
+    state = freshState();
+    state.mode = 'local';
+    state.platformPrimary = cfg.platform;
+    state.peerLinked = false;
+    state.peerOnline = false;
+    state.cadenceMin = cfg.cadenceMin || 5;
+    state.proxyOn = !!cfg.proxyOn && PLATFORMS[cfg.platform].proxyCap === 'available';
+    state.rangeStartDay = state.proxyOn ? 0 : 7;
+    state.rangeEndDay = 34;
+    state.rangePreset = state.proxyOn ? '5w' : '4w';
+    state.filter = 'both';
+    state.binMin = 30; state.doublePlot = false; state.tapeId = 'night';
+    state.selectedMin = KEY_MIN;
+    state.pendingLocal = []; state.pendingRemote = [];
+    state.slotLocal = 0; state.slotPeer = 0;
+    state.platformPeer = PLATFORMS[cfg.platform].className === 'mobile' ? 'Windows' : 'Android';
+    state.generatedAt = Date.now();
+    state.sources = [];
+    buildSources(state);
+    renderAll();
+  }
+  function resetDemo() {
+    var keepTape = state ? state.tapeId : 'night';
+    state = freshState();
+    state.tapeId = keepTape;
+    pairUI.status = 'idle'; pairUI.error = '';
+    closeDialogs();
+    renderAll();
+    toast(build === 'participant' ? 'Demo reset to the paired synthetic record.' : 'Demo reset to the populated two-device synthetic record.');
+  }
+
+  // ---------- export artifacts ----------
+  function clipIntervals(list, a, b) {
+    var out = [];
+    list.forEach(function (r) {
+      var s = Math.max(r.start, a), e = Math.min(r.end, b);
+      if (e > s) out.push({ start: s, end: e, orig: r });
+    });
+    return out;
+  }
+  function buildExportData(view) {
+    var bin = state.binMin, binSec = bin * 60, cadenceSec = state.cadenceMin * 60;
+    var rangeStartMin = view.rangeStartDay * 1440, rangeEndMin = (view.rangeEndDay + 1) * 1440;
+    var liveA = Math.max(rangeStartMin, LIVE_START), liveB = Math.min(rangeEndMin, NOW_MIN);
+    var p = primarySource();
+    var sources = view.visible.map(function (s) {
+      return {
+        source_id: s.id, label: s.label, platform: s.platform, device_class: s.className,
+        role: s.role, pseudonymous: true, in_view: true,
+        hue: s.hue, lane: s.lane, capture_model: PLATFORMS[s.platform].captureTitle,
+        proxy_capability: PLATFORMS[s.platform].proxyCap
+      };
+    });
+    var coverage = [], observations = [], proxyClusters = [];
+    view.visible.forEach(function (s) {
+      if (liveB > liveA) {
+        clipIntervals(s.coverage, liveA, liveB).forEach(function (iv) {
+          var o = iv.orig;
+          coverage.push({
+            source_id: s.id, state: o.state,
+            start_utc: utcStamp(iv.start), end_utc: utcStamp(iv.end),
+            start_local: localStamp(iv.start), end_local: localStamp(iv.end),
+            utc_offset: OFFSET_LABEL, duration_minutes: iv.end - iv.start,
+            reason: o.state === 'observed' ? null : o.reason,
+            note: o.state === 'observed' ? 'observed coverage; no-input time is implied by coverage minus input runs' : 'unavailable coverage; never zero, never filled or bridged'
+          });
+        });
+        pollRuns(s, state.cadenceMin).forEach(function (r) {
+          var a = Math.max(r.start, liveA), b = Math.min(r.end, liveB);
+          if (b <= a) return;
+          observations.push({
+            source_id: s.id, state: 'input',
+            start_utc: utcStamp(a), end_utc: utcStamp(b),
+            start_local: localStamp(a), end_local: localStamp(b),
+            utc_offset: OFFSET_LABEL, duration_minutes: b - a,
+            cadence_seconds: cadenceSec, display_bin_minutes: bin,
+            quality: 'observed_input',
+            note: 'lossless run of consecutive equal input polls; never merged across a coverage gap'
+          });
+        });
+      }
+      if (state.proxyOn && s.role === 'primary') {
+        clipIntervals(s.proxyClusters, rangeStartMin, Math.min(rangeEndMin, LIVE_START)).forEach(function (c) {
+          proxyClusters.push({
+            source_id: s.id, quality: 'historical_proxy', state: 'timestamp_cluster',
+            start_utc: utcStamp(c.start), end_utc: utcStamp(c.end),
+            start_local: localStamp(c.start), end_local: localStamp(c.end),
+            utc_offset: OFFSET_LABEL, duration_minutes: c.end - c.start,
+            cadence_seconds: null, coverage: 'not_implied',
+            note: 'retrospective timestamp-only proxy; indirect, sparse, never counted as coverage or union input'
+          });
+        });
+      }
+    });
+    observations.sort(function (a, b) { return a.start_utc < b.start_utc ? -1 : a.start_utc > b.start_utc ? 1 : a.source_id < b.source_id ? -1 : 1; });
+    coverage.sort(function (a, b) { return a.start_utc < b.start_utc ? -1 : a.start_utc > b.start_utc ? 1 : a.source_id < b.source_id ? -1 : 1; });
+    proxyClusters.sort(function (a, b) { return a.start_utc < b.start_utc ? -1 : 1; });
+
+    var summary = JSON.parse(JSON.stringify(view.summary));
+    summary.note = 'union counts distinct display bins with any input from a source in view; a bin with both sources counts once. Not continuous active minutes; coarse overlap is not proof of simultaneous use.';
+    var data = {
+      schema: 'webactogram.preview.observations/1',
+      generator: 'WebActogram synthetic preview r1 (standalone, no network)',
+      build_role: build === 'participant' ? 'participant-share' : 'personal',
+      exported_at_utc: new Date().toISOString(),
+      synthetic: true,
+      notice: 'Plain timestamp-derived observations with coverage, provenance and resolution. No interpretation, health scores or labels about the person are included.',
+      clock: {
+        display_basis: 'observed_local', utc_offset: OFFSET_LABEL, offset_minutes: OFFSET_MIN,
+        simulated_now_local: localStamp(NOW_MIN),
+        note: 'UTC timestamps are authoritative; local labels use the observed offset '+OFFSET_LABEL+'. The preview clock does not advance.'
+      },
+      resolution: {
+        display_bin_minutes: bin, display_bin_seconds: binSec,
+        polling_cadence_seconds: cadenceSec,
+        plot_mode: state.doublePlot ? '48h_double' : '24h',
+        range_start_local: dateISOFromDay(view.rangeStartDay),
+        range_end_local: dateISOFromDay(view.rangeEndDay),
+        source_filter: state.filter,
+        display_basis: 'observed_local',
+        note: 'Polling cadence is independent of display bins. Display bins are for viewing and union counts only; runs are stored at polling resolution.'
+      },
+      sources: sources,
+      coverage: coverage,
+      observations: observations,
+      historical_proxy: {
+        enabled: !!state.proxyOn,
+        quality: 'historical_proxy',
+        included_in_coverage: false,
+        included_in_union_counts: false,
+        note: state.proxyOn ? (PLATFORMS[p.platform].proxyNote + ' Never counted as coverage or input in union counts.') : 'Retrospective proxy is off in this view.',
+        clusters: proxyClusters
+      },
+      summary: summary,
+      provenance: {
+        capture_mode: 'simulated_opt_in_timestamp_polls',
+        synthetic_data: true,
+        sensor_status: state.sensorPaused ? 'paused' : 'recording',
+        sensor_note: state.sensorPaused ? 'Simulated local sensor paused at 23:45; pending local runs are held.' : 'Simulated local sensor recording timestamp-only input polls.',
+        peer_linked: !!peerSource(),
+        peer_online: peerSource() ? !!state.peerOnline : null,
+        peer_note: peerSource() ? (state.peerOnline ? 'peer online in simulation' : 'peer offline; queued peer runs stay on the peer until reconnection and Refresh') : 'no peer linked',
+        last_refresh_simulated_local: localStamp(state.lastSyncMin),
+        dedupe_rule: 'one run per (source_id, state, start_utc, end_utc); repeated Refresh is idempotent',
+        forbidden_fields_never_collected: ['keystrokes', 'cursor_position', 'window_titles', 'urls', 'app_identity', 'page_contents'],
+        input_rule: 'only observed input polls count as input; foreground, display-on, idle timeout tails, automation unless reported by input recency, and agents alone are never treated as input',
+        coverage_rule: 'gaps stay unavailable and unfilled; runs are never bridged across a gap',
+        network: 'none; standalone file export generated locally',
+        display_overlays_included: false
+      }
+    };
+    return data;
+  }
+  function buildCsv(data) {
+    var head = ['record_type','source_id','source_label','platform','state','quality','start_utc','end_utc','start_local','end_local','utc_offset','duration_minutes','cadence_seconds','note'];
+    var srcMap = {};
+    data.sources.forEach(function (s) { srcMap[s.source_id] = s; });
+    function csvCell(v) {
+      if (v == null) return '';
+      var s = String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+    var rows = [];
+    data.observations.forEach(function (o) {
+      var s = srcMap[o.source_id] || {};
+      rows.push(['observation', o.source_id, s.label || '', s.platform || '', o.state, o.quality, o.start_utc, o.end_utc, o.start_local, o.end_local, o.utc_offset, o.duration_minutes, o.cadence_seconds, o.note]);
+    });
+    data.coverage.forEach(function (c) {
+      var s = srcMap[c.source_id] || {};
+      rows.push(['coverage', c.source_id, s.label || '', s.platform || '', c.state, '', c.start_utc, c.end_utc, c.start_local, c.end_local, c.utc_offset, c.duration_minutes, '', c.reason || c.note]);
+    });
+    data.historical_proxy.clusters.forEach(function (c) {
+      var s = srcMap[c.source_id] || {};
+      rows.push(['historical_proxy', c.source_id, s.label || '', s.platform || '', c.state, c.quality, c.start_utc, c.end_utc, c.start_local, c.end_local, c.utc_offset, c.duration_minutes, '', c.note]);
+    });
+    return [head.join(',')].concat(rows.map(function (r) { return r.map(csvCell).join(','); })).join('\n') + '\n';
+  }
+  function exportFilename(kind, view, data) {
+    var base = 'webactogram';
+    var start = data.resolution.range_start_local, end = data.resolution.range_end_local;
+    var tag = start + '_' + end + '_' + state.binMin + 'min_' + (state.doublePlot ? '48h' : '24h');
+    if (kind === 'json') return base + '-observations_' + tag + '.json';
+    if (kind === 'csv') return base + '-observations_' + tag + '.csv';
+    if (kind === 'svg') return base + '-graph_' + tag + '.svg';
+    if (kind === 'png') return base + '-graph_' + tag + '.png';
+    return base + '-' + kind + '_' + tag;
+  }
+  function buildSvg(view, opts) {
+    opts = opts || {};
+    var cols = view.displayCols, binsPerDay = view.binsPerDay, bin = view.binMin;
+    var cellW = cols <= 24 ? 38 : cols <= 48 ? 21 : cols <= 96 ? 12 : 7;
+    var rowH = 16, rowGap = 2, weekExtra = 6, labelW = 118, pad = 26, top = 92, rulerH = 24;
+    var rowYs = [], y = top + rulerH + 8, totalWeekExtra = 0;
+    view.days.forEach(function (dayIdx, idx) {
+      var extra = (idx > 0 && dayIdx % 7 === 0) ? weekExtra : 0;
+      totalWeekExtra += extra;
+      y += extra;
+      rowYs.push({ dayIdx: dayIdx, y: y });
+      y += rowH + rowGap;
+    });
+    var gridX = pad + labelW, gridW = cols * cellW, gridH = y - (top + rulerH + 8);
+    var width = pad * 2 + labelW + gridW;
+    var legendY = y + 20;
+    var legendItems = [];
+    view.visible.forEach(function (s) {
+      legendItems.push({ kind: s.role === 'primary' ? 'pc' : 'phone', label: s.label + ' (' + s.platform + ') \u2014 ' + (s.role === 'primary' ? 'upper lane, solid bar' : 'lower lane, dotted fill') });
+    });
+    legendItems.push({ kind: 'quiet', label: 'No input \u00b7 observed' });
+    legendItems.push({ kind: 'missing', label: 'Coverage unavailable' });
+    if (state.proxyOn) legendItems.push({ kind: 'proxy', label: 'Retrospective proxy \u00b7 indirect, never coverage' });
+    if (view.visible.length === 2) legendItems.push({ kind: 'both', label: 'Both input in bin \u00b7 counts once' });
+    var legendRows = 2, legendPerRow = Math.ceil(legendItems.length / 2);
+    var height = legendY + 10 + legendRows * 22 + 84;
+    var out = [];
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Segoe UI, Arial, sans-serif">');
+    out.push('<defs>');
+    out.push('<pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#D8D4C8"/><line x1="0" y1="0" x2="0" y2="5" stroke="#465352" stroke-opacity=".62" stroke-width="1.2"/></pattern>');
+    out.push('<pattern id="peerDots" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.95" fill="#FFF7F0" fill-opacity=".95"/></pattern>');
+    out.push('<pattern id="quietDot" width="8" height="8" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="0.7" fill="#13201D" fill-opacity=".2"/></pattern>');
+    out.push('</defs>');
+    out.push('<rect width="' + width + '" height="' + height + '" fill="#F7F3EA"/>');
+    out.push('<text x="' + pad + '" y="34" font-family="Georgia, serif" font-size="25" font-weight="700" fill="#13201D">WebActogram \u2014 activity record</text>');
+    out.push('<text x="' + pad + '" y="55" font-family="Consolas, monospace" font-size="12.5" fill="#13201D">' + escXml(view.rangeLabel) + ' \u00b7 observed clock ' + OFFSET_LABEL + ' \u00b7 ' + bin + '-min bins \u00b7 ' + (state.doublePlot ? '48-h double plot' : '24-h plot') + ' \u00b7 ' + state.cadenceMin + '-min polling \u00b7 ' + escXml(view.visible.length === 1 ? view.visible[0].label + ' only' : 'both sources') + '</text>');
+    out.push('<text x="' + pad + '" y="72" font-family="Consolas, monospace" font-size="10.5" fill="#5F6D67">SYNTHETIC DEMO \u00b7 exported ' + escXml(new Date().toISOString()) + ' \u00b7 plain observations, no labels about the person \u00b7 union occupied bins: ' + view.summary.union_occupied_bins + '</text>');
+    var labels = state.doublePlot ? ['00','06','12','18','24','30','36','42'] : ['00','03','06','09','12','15','18','21'];
+    for (var li = 0; li < 8; li++) {
+      var lx = gridX + li * (gridW / 8);
+      out.push('<line x1="' + lx + '" y1="' + (top + 8) + '" x2="' + lx + '" y2="' + (top + rulerH - 4) + '" stroke="#CFC8B8" stroke-width="1"/>');
+      out.push('<text x="' + (lx + 4) + '" y="' + (top + 18) + '" font-family="Consolas, monospace" font-size="9.5" fill="' + (state.doublePlot && li === 4 ? '#13201D' : '#5F6D67') + '" font-weight="' + (state.doublePlot && li === 4 ? '700' : '400') + '">' + labels[li] + '</text>');
+    }
+    out.push('<line x1="' + (gridX + gridW) + '" y1="' + (top + 8) + '" x2="' + (gridX + gridW) + '" y2="' + (top + rulerH - 4) + '" stroke="#CFC8B8"/>');
+    out.push('<text x="' + (gridX + gridW + 3) + '" y="' + (top + 18) + '" font-family="Consolas, monospace" font-size="9.5" fill="#5F6D67">' + (state.doublePlot ? '48' : '24') + '</text>');
+
+    var vis = view.visible;
+    rowYs.forEach(function (row, ridx) {
+      var dayIdx = row.dayIdx, yy = row.y;
+      if (ridx > 0 && dayIdx % 7 === 0) out.push('<line x1="' + pad + '" y1="' + (yy - 4) + '" x2="' + (pad + labelW + gridW) + '" y2="' + (yy - 4) + '" stroke="#CFC8B8" stroke-dasharray="2 3"/>');
+      var dp = dayParts(dayIdx);
+      out.push('<text x="' + pad + '" y="' + (yy + 12) + '" font-family="Consolas, monospace" font-size="10" fill="' + (dayIdx < 7 ? '#7A5A18' : '#33433F') + '"><tspan font-weight="700">' + dp.dow + '</tspan> ' + dp.dd + ' ' + dp.mon + '</text>');
+      for (var col = 0; col < cols; col++) {
+        var half = col >= binsPerDay ? 1 : 0, localBin = col % binsPerDay;
+        var actualDay = dayIdx + half;
+        var cx = gridX + col * cellW;
+        if (half === 1 && (actualDay > state.rangeEndDay || actualDay > LAST_DAY)) {
+          out.push('<rect x="' + (cx + 0.5) + '" y="' + (yy + 0.5) + '" width="' + (cellW - 1) + '" height="' + (rowH - 1) + '" fill="#EEE9DD" stroke="#CFC8B8" stroke-dasharray="1 2" stroke-width=".7"/>');
+          continue;
+        }
+        var t = actualDay * 1440 + localBin * bin;
+        var proxyCell = t < LIVE_START;
+        if (proxyCell) out.push('<rect x="' + cx + '" y="' + yy + '" width="' + (cellW - 1) + '" height="' + rowH + '" fill="' + (state.proxyOn ? '#F3EDDF' : '#E9E4D8') + '" fill-opacity=".7"/>');
+        var n = vis.length, laneH = n === 1 ? rowH : (rowH - 1) / 2;
+        vis.forEach(function (src, si) {
+          var info = laneInfo(src, t, bin);
+          var ly = yy + (n === 1 ? 0 : si * (laneH + 1));
+          var lw = cellW - 1;
+          if (info.state === 'quiet') {
+            out.push('<rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="#E8E3D6" rx="1"/><rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="url(#quietDot)" rx="1"/>');
+          } else if (info.state === 'input') {
+            if (src.role === 'primary') {
+              out.push('<rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="#0C6B63" rx="1"/>');
+              var bw = Math.min(8, Math.max(2, lw * 0.34));
+              out.push('<rect x="' + (cx + (lw - bw) / 2) + '" y="' + (ly + laneH / 2 - 0.75) + '" width="' + bw + '" height="1.5" fill="#FFFFFF" fill-opacity=".94" rx=".7"/>');
+            } else {
+              out.push('<rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="#CE522B" rx="1"/>');
+              out.push('<rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="url(#peerDots)" rx="1"/>');
+            }
+          } else if (info.state === 'missing') {
+            out.push('<rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="url(#hatch)" rx="1"/>');
+          } else if (info.state === 'proxy') {
+            out.push('<circle cx="' + (cx + lw / 2) + '" cy="' + (ly + laneH / 2) + '" r="3" fill="#F7F3EA" fill-opacity=".7" stroke="#9A6A12" stroke-width="1.4"/>');
+          } else if (info.state === 'none') {
+            out.push('<line x1="' + (cx + lw * 0.15) + '" y1="' + (ly + laneH / 2) + '" x2="' + (cx + lw * 0.85) + '" y2="' + (ly + laneH / 2) + '" stroke="#9A6A12" stroke-opacity=".28" stroke-dasharray="1 2"/>');
+          } else if (info.state === 'unobserved') {
+            out.push('<rect x="' + cx + '" y="' + ly + '" width="' + lw + '" height="' + laneH + '" fill="#DED9CB" fill-opacity=".55" rx="1"/>');
+          } else if (info.state === 'future') {
+            out.push('<rect x="' + (cx + 0.5) + '" y="' + (ly + 0.5) + '" width="' + (lw - 1) + '" height="' + (laneH - 1) + '" fill="#EEE9DD" stroke="#A8A391" stroke-dasharray="1 2" stroke-width=".6" rx="1"/>');
+          }
+        });
+        if (state.doublePlot && half === 1 && localBin === 0) out.push('<line x1="' + cx + '" y1="' + yy + '" x2="' + cx + '" y2="' + (yy + rowH) + '" stroke="#33433F" stroke-opacity=".7" stroke-width="1.2"/>');
+        if (t === state.selectedMin) out.push('<rect x="' + (cx - 1) + '" y="' + (yy - 1) + '" width="' + (cellW + 1) + '" height="' + (rowH + 2) + '" fill="none" stroke="#13201D" stroke-width="1.8" rx="2"/>');
+      }
+    });
+    out.push('<rect x="' + (gridX - 0.5) + '" y="' + (top + rulerH + 2) + '" width="' + (gridW + 1) + '" height="' + (gridH + 1) + '" fill="none" stroke="#CFC8B8" stroke-width="1"/>');
+
+    // legend
+    var colW = (width - pad * 2) / legendPerRow;
+    legendItems.forEach(function (it, i) {
+      var row = Math.floor(i / legendPerRow), col = i % legendPerRow;
+      var lx2 = pad + col * colW, ly2 = legendY + row * 22;
+      if (it.kind === 'pc') {
+        out.push('<rect x="' + lx2 + '" y="' + (ly2 - 8) + '" width="20" height="5" rx="1" fill="#0C6B63"/><rect x="' + (lx2 + 7) + '" y="' + (ly2 - 6) + '" width="6" height="1.2" fill="#fff"/><rect x="' + lx2 + '" y="' + (ly2 - 2) + '" width="20" height="5" rx="1" fill="#E8E3D6"/>');
+      } else if (it.kind === 'phone') {
+        out.push('<rect x="' + lx2 + '" y="' + (ly2 - 8) + '" width="20" height="5" rx="1" fill="#E8E3D6"/><rect x="' + lx2 + '" y="' + (ly2 - 2) + '" width="20" height="5" rx="1" fill="#CE522B"/><rect x="' + lx2 + '" y="' + (ly2 - 2) + '" width="20" height="5" rx="1" fill="url(#peerDots)"/>');
+      } else if (it.kind === 'quiet') out.push('<rect x="' + lx2 + '" y="' + (ly2 - 8) + '" width="20" height="12" rx="2" fill="#E8E3D6"/>');
+      else if (it.kind === 'missing') out.push('<rect x="' + lx2 + '" y="' + (ly2 - 8) + '" width="20" height="12" rx="2" fill="url(#hatch)"/>');
+      else if (it.kind === 'proxy') out.push('<rect x="' + lx2 + '" y="' + (ly2 - 8) + '" width="20" height="12" rx="2" fill="#F3EDDF" stroke="#9A6A12" stroke-dasharray="2 2"/><circle cx="' + (lx2 + 10) + '" cy="' + (ly2 - 2) + '" r="3" fill="none" stroke="#9A6A12" stroke-width="1.4"/>');
+      else if (it.kind === 'both') out.push('<rect x="' + lx2 + '" y="' + (ly2 - 8) + '" width="20" height="5" rx="1" fill="#0C6B63"/><rect x="' + lx2 + '" y="' + (ly2 - 2) + '" width="20" height="6" rx="1" fill="#CE522B"/>');
+      out.push('<text x="' + (lx2 + 26) + '" y="' + (ly2 + 2) + '" font-size="10.5" fill="#33433F">' + escXml(it.label) + '</text>');
+    });
+    var fy = height - 54;
+    out.push('<line x1="' + pad + '" y1="' + (fy - 10) + '" x2="' + (width - pad) + '" y2="' + (fy - 10) + '" stroke="#CFC8B8"/>');
+    out.push('<text x="' + pad + '" y="' + fy + '" font-size="10.5" fill="#5F6D67">Hatched = coverage unavailable (not zero) \u00b7 quiet cells = observed with no input \u00b7 rings = indirect retrospective proxy, never coverage.</text>');
+    out.push('<text x="' + pad + '" y="' + (fy + 16) + '" font-size="10.5" fill="#5F6D67">Counts: distinct display bins with any input from a visible source; both devices in one bin count once. Not continuous active time; coarse overlap is not simultaneous use.</text>');
+    out.push('<text x="' + pad + '" y="' + (fy + 32) + '" font-size="10.5" fill="#5F6D67">' + escXml(opts.extraNote || 'Plain observation view. Export generated locally from the selected graph; no network.') + '</text>');
+    out.push('</svg>');
+    return out.join('\n');
+  }
+  function svgToPngBlob(svg) {
+    return new Promise(function (resolve, reject) {
+      var m = /viewBox="0 0 (\d+) (\d+)"/.exec(svg);
+      if (!m) { reject(new Error('SVG dimensions missing')); return; }
+      var w = Number(m[1]), h = Number(m[2]);
+      var blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var scale = 2;
+          var canvas = document.createElement('canvas');
+          canvas.width = w * scale; canvas.height = h * scale;
+          var ctx = canvas.getContext('2d');
+          ctx.scale(scale, scale);
+          ctx.drawImage(img, 0, 0);
+          URL.revokeObjectURL(url);
+          canvas.toBlob(function (png) {
+            if (png) resolve(png); else reject(new Error('PNG encoding failed'));
+          }, 'image/png');
+        } catch (e) { URL.revokeObjectURL(url); reject(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not rasterize SVG locally')); };
+      img.src = url;
+    });
+  }
+  function prepareExportArtifacts() {
+    var view = computeView();
+    var data = buildExportData(view);
+    var jsonText = JSON.stringify(data, null, 2);
+    var csvText = buildCsv(data);
+    var extraNote = '';
+    if (hooks.exportNote) extraNote = hooks.exportNote(state, view) || '';
+    var svgText = buildSvg(view, { extraNote: extraNote });
+    var m = /width="(\d+)" height="(\d+)"/.exec(svgText);
+    var arts = {
+      json: { filename: exportFilename('json', view, data), mime: 'application/json;charset=utf-8', text: jsonText, bytes: new Blob([jsonText]).size },
+      csv: { filename: exportFilename('csv', view, data), mime: 'text/csv;charset=utf-8', text: csvText, bytes: new Blob([csvText]).size },
+      svg: { filename: exportFilename('svg', view, data), mime: 'image/svg+xml;charset=utf-8', text: svgText, bytes: new Blob([svgText]).size },
+      png: { filename: exportFilename('png', view, data), mime: 'image/png', width: m ? Number(m[1]) * 2 : 0, height: m ? Number(m[2]) * 2 : 0, svg: svgText }
+    };
+    return { view: view, data: data, artifacts: arts };
+  }
+  function openExport() {
+    var prep = prepareExportArtifacts();
+    exportUI.artifacts = prep.artifacts;
+    exportUI.data = prep.data;
+    exportUI.view = prep.view;
+    exportUI.tab = 'json';
+    renderExport();
+    if (els.exportDialog && !els.exportDialog.open) els.exportDialog.showModal();
+  }
+  function renderExport() {
+    if (!els.exportDialog || !exportUI.artifacts) return;
+    var a = exportUI.artifacts, d = exportUI.data, v = exportUI.view;
+    var tabs = [['json', 'Observations JSON'], ['csv', 'CSV rows'], ['svg', 'Graph SVG'], ['png', 'Graph PNG']];
+    var active = a[exportUI.tab];
+    var preview = '', meta = '';
+    if (exportUI.tab === 'png') {
+      preview = 'PNG is generated locally in the browser by rasterizing the current SVG graph at 2\u00d7.\n\n' + active.width + ' \u00d7 ' + active.height + ' px \u00b7 ' + active.filename + '\n\nNo network request, canvas upload, or external renderer is used.\nDisplay overlays outside the observation view are never rasterized.';
+      meta = '<span><strong>' + active.filename + '</strong></span><span>' + active.width + ' \u00d7 ' + active.height + ' px \u00b7 generated on click</span>';
+    } else {
+      var text = active.text, maxLen = 9000;
+      preview = text.length > maxLen ? text.slice(0, maxLen) + '\n\u2026 [' + text.length + ' characters total \u00b7 ' + active.bytes.toLocaleString() + ' bytes]' : text;
+      meta = '<span><strong>' + active.filename + '</strong></span><span>' + active.bytes.toLocaleString() + ' bytes \u00b7 ' + (exportUI.tab === 'svg' ? 'XML text' : exportUI.tab === 'csv' ? 'UTF-8 CSV' : 'UTF-8 JSON') + '</span>';
+    }
+    var proxyNote = d.historical_proxy.enabled ? 'Proxy clusters are included separately as indirect timestamps (never coverage).' : 'Retrospective proxy is off in this view.';
+    els.exportDialog.innerHTML = '<div class="modal-frame">' +
+      '<div class="modal-head"><div><div class="modal-kicker">Local downloads \u00b7 nothing is sent</div><h2 class="modal-title" id="export-title">Export from this device</h2>' +
+      '<p class="modal-sub">Preview exactly what will be written, then save it locally. The graph files match the graph as currently selected; the data files carry observations, coverage, provenance and resolution, clipped to this range and source filter.</p></div>' +
+      '<button type="button" class="modal-close" data-close-dialog aria-label="Close export">\u00d7</button></div>' +
+      '<div class="modal-body"><div class="export-summary">' +
+      '<span class="chip dark">' + esc(v.rangeLabel) + '</span><span class="chip">' + state.binMin + '-min bins</span><span class="chip">' + (state.doublePlot ? '48-h double' : '24-h plot') + '</span><span class="chip">' + state.cadenceMin + '-min polling</span><span class="chip">' + esc(v.visible.length === 1 ? v.visible[0].label + ' only' : 'both sources') + '</span><span class="chip teal">' + v.summary.union_occupied_bins + ' occupied bins in view</span>' +
+      '</div><div class="export-grid"><div class="preview-box"><div class="preview-tabs" role="tablist" aria-label="Export preview">' +
+      tabs.map(function (t) { return '<button type="button" role="tab" aria-pressed="' + (exportUI.tab === t[0] ? 'true' : 'false') + '" data-prev-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') +
+      '</div><div class="preview-meta">' + meta + '</div><pre class="preview-pre' + (exportUI.tab === 'png' ? ' pretty' : '') + '" tabindex="0" aria-label="Preview of ' + esc(active.filename) + '">' + esc(preview) + '</pre></div>' +
+      '<div class="export-side"><div class="export-card"><h4>Field preview \u00b7 present in JSON/CSV</h4><div class="export-fields">' +
+      ['source_id', 'state', 'start_utc', 'end_utc', 'start_local', 'end_local', 'utc_offset', 'cadence_seconds', 'quality', 'coverage'].map(function (f) { return '<span class="field-chip">' + f + '</span>'; }).join('') +
+      '</div><p style="margin-top:7px"><b>Observations</b> are compressed input runs (poll cadence, offset, UTC). <b>Coverage</b> lists observed and unavailable spans. <b>Provenance</b> covers capture mode, gaps, dedupe and sensor status; <b>resolution</b> covers display bin, polling cadence, plot mode and range. ' + esc(proxyNote) + '</p></div>' +
+      '<div class="export-card"><h4>Never included</h4><p>No interpretations, health scores, labels about the person, keystrokes, cursor positions, window titles, URLs, app identity or page contents. Only input runs plus coverage are exported; exports are not changed by any display overlay.</p></div>' +
+      '<div class="export-card"><h4>How coverage is written</h4><ul><li>UTC timestamps are authoritative; local strings keep the observed offset ' + OFFSET_LABEL + '.</li><li>Gaps stay <span class="mono">unavailable</span>; runs break at gaps and are never bridged.</li><li>A bin with both devices counts once in <span class="mono">union_occupied_bins</span>.</li></ul></div>' +
+      '</div></div>' +
+      '<div class="dl-grid">' +
+      [['svg', 'Graph \u00b7 SVG', 'vector, selected view'], ['png', 'Graph \u00b7 PNG', '2\u00d7 raster, local canvas'], ['json', 'Data \u00b7 JSON', 'observations + coverage + provenance'], ['csv', 'Data \u00b7 CSV', 'rows for diary / actigraphy tools']].map(function (b) {
+        return '<button type="button" class="dl-btn" data-download="' + b[0] + '"><strong>' + downloadIcon(b[0]) + b[1] + '</strong><span>' + b[2] + '</span></button>';
+      }).join('') +
+      '</div><div class="export-local-note"><span>\u25c8</span><span>Downloads are created inside this file and saved by your browser. Nothing is uploaded or shared until you choose to send the file yourself. PNG size is generated when clicked.</span></div>' +
+      '</div></div>';
+  }
+  function downloadIcon(kind) {
+    return '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1.5v7m0 0L4.2 5.8M7 8.5l2.8-2.7M2 10.5v1.2c0 .5.4.8.8.8h8.4c.4 0 .8-.3.8-.8v-1.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+  function downloadArtifact(kind) {
+    if (!exportUI.artifacts) return;
+    var art = exportUI.artifacts[kind];
+    if (!art) return;
+    if (kind === 'png') {
+      toast('Rasterizing PNG locally\u2026');
+      svgToPngBlob(art.svg).then(function (blob) {
+        downloadBlob(blob, art.filename);
+        toast('Saved locally: ' + art.filename + ' (' + blob.size.toLocaleString() + ' bytes).');
+      }).catch(function (err) { toast('PNG export failed: ' + (err && err.message ? err.message : 'unknown error'), 'error'); });
+      return;
+    }
+    var blob = new Blob([art.text], { type: art.mime });
+    downloadBlob(blob, art.filename);
+    toast('Saved locally: ' + art.filename + ' (' + blob.size.toLocaleString() + ' bytes).');
+  }
+
+  // ---------- range/toolbar actions ----------
+  function setPreset(preset) {
+    if (preset === '14d') { state.rangeStartDay = 21; state.rangeEndDay = 34; }
+    else if (preset === '4w') { state.rangeStartDay = 7; state.rangeEndDay = 34; }
+    else if (preset === '5w') { state.rangeStartDay = 0; state.rangeEndDay = 34; }
+    state.rangePreset = preset;
+    normalizeSelection();
+    renderAll();
+  }
+  function applyCustomRange() {
+    var s = dayFromISO(els.rangeStart.value), e = dayFromISO(els.rangeEnd.value);
+    if (s == null || e == null) { toast('Enter valid dates between 2026-10-26 and 2026-11-29.', 'error'); renderToolbar(computeView()); return; }
+    if (e < s) { toast('End date must be on or after the start date.', 'error'); renderToolbar(computeView()); return; }
+    state.rangeStartDay = s; state.rangeEndDay = e;
+    state.rangePreset = (s === 21 && e === 34) ? '14d' : (s === 7 && e === 34) ? '4w' : (s === 0 && e === 34) ? '5w' : 'custom';
+    normalizeSelection();
+    renderAll();
+  }
+  function moveSelection(deltaMin) {
+    var bin = state.binMin;
+    var minT = state.rangeStartDay * 1440;
+    var maxT = (state.rangeEndDay + 1) * 1440;
+    var next = state.selectedMin + deltaMin;
+    if (next < minT) next = minT;
+    if (next >= maxT) next = Math.floor((maxT - 1) / bin) * bin;
+    if (next >= LIVE_START && next >= NOW_MIN) next = Math.floor((NOW_MIN - 1) / bin) * bin;
+    if (next < minT) next = minT;
+    if (next === state.selectedMin) return;
+    state.selectedMin = next;
+    renderAll({ focusGrid: true });
+  }
+
+  // ---------- dialogs & events ----------
+  function closeDialogs() {
+    ['setupDialog', 'inviteDialog', 'exportDialog'].forEach(function (k) {
+      var d = els[k];
+      if (d && d.open) { try { d.close(); } catch (e) {} }
+    });
+  }
+  function wireDialogBasics(dlg) {
+    if (!dlg) return;
+    dlg.addEventListener('click', function (e) {
+      if (e.target === dlg) dlg.close();
+    });
+  }
+  function bindEvents() {
+    if (els.btnRefresh) els.btnRefresh.addEventListener('click', refreshNow);
+    if (els.btnExport) els.btnExport.addEventListener('click', openExport);
+    if (els.btnInvite) els.btnInvite.addEventListener('click', openInvite);
+    if (els.btnReset) els.btnReset.addEventListener('click', resetDemo);
+    if (els.demoToggle && els.demoDrawer) {
+      els.demoToggle.addEventListener('click', function () {
+        var open = els.demoDrawer.hidden;
+        els.demoDrawer.hidden = !open;
+        els.demoToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        els.demoToggle.textContent = open ? 'Hide demo script' : 'Demo script';
+      });
+    }
+    if (els.demoDrawerBody) {
+      els.demoDrawerBody.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-demo]');
+        if (!b || b.disabled) return;
+        var act = b.getAttribute('data-demo');
+        if (act === 'local' || act === 'peer') simulateUse(act);
+        else if (act === 'offline') toggleOffline();
+        else if (act === 'refresh') refreshNow();
+        else if (act === 'open-invite') openInvite();
+      });
+    }
+    if (els.rangePresets) els.rangePresets.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-preset]');
+      if (b) setPreset(b.getAttribute('data-preset'));
+    });
+    if (els.rangeStart) els.rangeStart.addEventListener('change', applyCustomRange);
+    if (els.rangeEnd) els.rangeEnd.addEventListener('change', applyCustomRange);
+    if (els.binControls) els.binControls.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-bin]');
+      if (!b) return;
+      state.binMin = Number(b.getAttribute('data-bin'));
+      normalizeSelection();
+      renderAll();
+      toast('Display bins: ' + state.binMin + ' min. Polling stays ' + state.cadenceMin + ' min; union bins recomputed.');
+    });
+    if (els.plotMode) els.plotMode.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-mode]');
+      if (!b) return;
+      state.doublePlot = b.getAttribute('data-mode') === '48';
+      renderAll();
+    });
+    if (els.sourceFilter) els.sourceFilter.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-filter]');
+      if (!b) return;
+      state.filter = b.getAttribute('data-filter');
+      normalizeFilter();
+      renderAll();
+    });
+    if (els.rows) {
+      els.rows.addEventListener('click', function (e) {
+        var b = e.target.closest('.cell[data-min]');
+        if (!b || b.disabled) return;
+        state.selectedMin = Number(b.getAttribute('data-min'));
+        var hadFocus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#actogram-rows');
+        renderAll({ focusGrid: !!hadFocus });
+      });
+      els.rows.addEventListener('keydown', function (e) {
+        var b = e.target.closest && e.target.closest('.cell[data-min]');
+        if (!b) return;
+        var bin = state.binMin, handled = true;
+        if (e.key === 'ArrowLeft') moveSelection(-bin);
+        else if (e.key === 'ArrowRight') moveSelection(bin);
+        else if (e.key === 'ArrowUp') moveSelection(-1440);
+        else if (e.key === 'ArrowDown') moveSelection(1440);
+        else if (e.key === 'Home') { state.selectedMin = state.rangeStartDay * 1440; renderAll({ focusGrid: true }); }
+        else if (e.key === 'End') { var hi = Math.min((state.rangeEndDay + 1) * 1440, NOW_MIN) - 1; state.selectedMin = Math.floor(hi / bin) * bin; renderAll({ focusGrid: true }); }
+        else handled = false;
+        if (handled) e.preventDefault();
+      });
+    }
+    if (els.proxyNote) els.proxyNote.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-proxy-action]');
+      if (!b) return;
+      enableProxy(b.getAttribute('data-proxy-action') === 'add');
+    });
+    if (els.linkPanel) {
+      els.linkPanel.addEventListener('click', function (e) {
+        var sim = e.target.closest('[data-sim]');
+        if (sim && !sim.disabled) { simulateUse(sim.getAttribute('data-sim')); return; }
+        var act = e.target.closest('[data-action]');
+        if (!act || act.disabled) return;
+        var a = act.getAttribute('data-action');
+        if (a === 'toggle-sensor') toggleSensor();
+        else if (a === 'toggle-offline') toggleOffline();
+        else if (a === 'invite') openInvite();
+        else if (a === 'add-proxy') enableProxy(true);
+        else if (a === 'refresh') refreshNow();
+      });
+      els.linkPanel.addEventListener('change', function (e) {
+        if (e.target && e.target.id === 'cadence-select') setCadence(e.target.value);
+      });
+    }
+    if (els.tapePanel) els.tapePanel.addEventListener('change', function (e) {
+      if (e.target && e.target.id === 'tape-window') { state.tapeId = e.target.value; renderTape(); }
+    });
+    if (els.inviteDialog) {
+      els.inviteDialog.addEventListener('click', function (e) {
+        var close = e.target.closest('[data-close-dialog]');
+        if (close) { els.inviteDialog.close(); return; }
+        if (e.target === els.inviteDialog) { els.inviteDialog.close(); return; }
+        var cp = e.target.closest('[data-copy]');
+        if (cp) { copyText(cp.getAttribute('data-copy'), cp.getAttribute('data-copylabel')); return; }
+        var pf = e.target.closest('[data-pf]');
+        if (pf) { pairUI.platform = pf.getAttribute('data-pf'); pairUI.error = ''; renderInvite(); return; }
+        var tab = e.target.closest('[data-peer-tab]');
+        if (tab) { pairUI.tab = tab.getAttribute('data-peer-tab'); pairUI.error = ''; renderInvite(); return; }
+        var pa = e.target.closest('[data-pair-action]');
+        if (pa) {
+          var a = pa.getAttribute('data-pair-action');
+          if (a === 'scan') { pairUI.error = ''; completePair(); }
+          else if (a === 'manual') { submitManualPair(); }
+          else if (a === 'new-code') { newPairCode(); }
+          else if (a === 'refresh-close') { closeDialogs(); refreshNow(); }
+          else if (a === 'close-success') { closeDialogs(); }
+        }
+      });
+    }
+    if (els.exportDialog) {
+      els.exportDialog.addEventListener('click', function (e) {
+        var close = e.target.closest('[data-close-dialog]');
+        if (close) { els.exportDialog.close(); return; }
+        if (e.target === els.exportDialog) { els.exportDialog.close(); return; }
+        var tab = e.target.closest('[data-prev-tab]');
+        if (tab) { exportUI.tab = tab.getAttribute('data-prev-tab'); renderExport(); return; }
+        var dl = e.target.closest('[data-download]');
+        if (dl) downloadArtifact(dl.getAttribute('data-download'));
+      });
+    }
+    wireDialogBasics(els.inviteDialog);
+    wireDialogBasics(els.exportDialog);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        if (els.inviteDialog && els.inviteDialog.open) els.inviteDialog.close();
+        if (els.exportDialog && els.exportDialog.open) els.exportDialog.close();
+      }
+    });
+  }
+
+  // ---------- init ----------
+  function init(opts) {
+    opts = opts || {};
+    build = opts.build || 'personal';
+    hooks = opts.hooks || {};
+    var idMap = {
+      labClock: 'lab-clock', demoToggle: 'btn-demo-toggle', demoDrawer: 'demo-drawer', demoDrawerBody: 'demo-drawer-body',
+      btnReset: 'btn-reset', btnRefresh: 'btn-refresh', btnExport: 'btn-export', btnInvite: 'btn-invite',
+      topbarStatus: 'topbar-status', atlasSummary: 'atlas-summary', atlasSubtitle: 'atlas-subtitle',
+      rangePresets: 'range-presets', rangeStart: 'range-start', rangeEnd: 'range-end', binControls: 'bin-controls',
+      plotMode: 'plot-mode', sourceFilter: 'source-filter', legend: 'legend', plotCaption: 'plot-caption',
+      plotExtra: 'plot-extra', plotFoot: 'plot-foot', proxyNote: 'proxy-note', gridScroll: 'grid-scroll',
+      inner: 'inner', ruler: 'ruler', rows: 'rows', inspector: 'inspector', linkPanel: 'link-panel',
+      tapePanel: 'tape-panel', inviteDialog: 'invite-dialog', exportDialog: 'export-dialog', toastRegion: 'toast-region',
+      onboardingBanner: 'onboarding-banner', setupDialog: 'setup-dialog'
+    };
+    Object.keys(idMap).forEach(function (k) { els[k] = $(idMap[k]); });
+    state = freshState();
+    bindEvents();
+    renderAll();
+    if (hooks.onReady) hooks.onReady();
+  }
+
+  window.WebActogram = {
+    init: init, renderAll: renderAll, applySetup: applySetup, resetDemo: resetDemo, toast: toast,
+    enableProxy: enableProxy, closeDialogs: closeDialogs, openInvite: openInvite,
+    getState: function () { return state; }, getLastView: function () { return lastView; },
+    refreshNow: refreshNow, simulateUse: simulateUse, renderInvite: renderInvite,
+    PLATFORMS: PLATFORMS, INERT_ADDRESS: INERT_ADDRESS, INERT_INSTALL: INERT_INSTALL,
+    keys: { LIVE_START: LIVE_START, NOW_MIN: NOW_MIN, LAST_DAY: LAST_DAY, KEY_MIN: KEY_MIN, OFFSET_LABEL: OFFSET_LABEL },
+    helpers: {
+      dayParts: dayParts, dayLong: dayLong, clockHM: clockHM, localDate: localDate, localClockRange: localClockRange,
+      primarySource: primarySource, peerSource: peerSource, visibleSources: visibleSources, TAPE_WINDOWS: TAPE_WINDOWS
+    }
+  };
+})();
+
+/* Participant share build — observation instrument only. No downstream lens code or data is included. */
+(function () {
+  'use strict';
+  var WA = window.WebActogram;
+  WA.init({
+    build: 'participant',
+    hooks: {
+      onReady: function () {
+        // Nothing to add: pairing, refresh, inspection and export are the complete surface.
+      }
+    }
+  });
+})();
+
+</script>
+</body>
+</html>
