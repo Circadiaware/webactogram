@@ -558,6 +558,11 @@ class ActogramStore:
                 (code_hash, expires_utc_us, at),
             )
 
+    def active_invite_hashes(self, now_us=None):
+        at = now_utc_us() if now_us is None else now_us
+        with self._open() as conn:
+            return [row["code_hash"] for row in conn.execute("SELECT code_hash FROM invites WHERE used=0 AND expires_utc_us >= ?", (at,))]
+
     def consume_invite(self, code_hash, now_us=None):
         at = now_utc_us() if now_us is None else now_us
         with self._open() as conn:

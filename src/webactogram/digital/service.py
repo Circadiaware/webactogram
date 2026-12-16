@@ -15,6 +15,14 @@ import urllib.request
 from typing import List, Optional
 
 from .qr import qr_svg
+from .lan import (
+    LAN_SHARE_DEFAULT_TTL_SECONDS,
+    LanRejected,
+    LanShareManager,
+    claim_pair_lan,
+    push_sync_lan,
+    validate_lan_base_url,
+)
 
 from .browser_sources import discover_browser_sources, read_browser_timestamps
 from .live import LiveSample, default_live_sources, probe_for_source
@@ -55,9 +63,18 @@ def _pair_code_hash(code):
     return hashlib.sha256(str(code).encode("utf-8")).hexdigest()
 
 
+def validate_peer_base_url(value):
+    """Loopback http is allowed only on loopback; non-loopback peers must use encrypted wa-lan URLs."""
+
+    if isinstance(value, str) and value.strip().startswith("wa-lan://"):
+        return validate_lan_base_url(value)
+    return validate_loopback_base_url(value)
+
+
 def _pair_payload(code, base_url):
     parsed = urllib.parse.urlsplit(base_url)
-    return "wa-pair://{}:{}/{}".format(parsed.hostname, parsed.port, code)
+    scheme = "wa-lan" if parsed.scheme == "wa-lan" else "wa-pair"
+    return "{}://{}:{}/{}".format(scheme, parsed.hostname, parsed.port, code)
 
 
 class DigitalActogramService:
@@ -85,6 +102,7 @@ class DigitalActogramService:
         self._clock = clock or now_utc_us
         self._source_paths = {}
         self._peer_timeout = 5.0
+        self.lan_manager = LanShareManager(self)
 
     def sync_sources(self):
         """Register discovered browser and live source metadata without reading any history or input."""
@@ -164,12 +182,8 @@ class DigitalActogramService:
             "storage": {"local_only": True, "retention": "all_stored_history"},
             "pairs": self._public_pairs(),
             "paired_devices": self.store.device_summaries(),
-            "pairing": {
-                "loopback_only": True,
-                "lan_exposure": False,
-                "transport_security": "loopback HTTP only; no LAN or TLS exposure in this build",
-                "invite_ttl_seconds": 300,
-            },
+            "lan_share": self.lan_status(),
+            "pairing": self._pairing_capabilities(),
             "live_summary": {
                 "tick_count": sum(run["tick_count"] for run in live_runs),
                 "run_count": len(live_runs),
@@ -655,29 +669,56 @@ class DigitalActogramService:
             for pair in self.store.list_pairs()
         ]
 
+    def _pairing_capabilities(self):
+        lan = self.lan_status()
+        return {
+            "loopback_only": not lan.get("active", False),
+            "lan_exposure": bool(lan.get("active", False)),
+            "transport_security": lan.get("security", "loopback HTTP only"),
+            "invite_ttl_seconds": 300,
+            "lan_share": lan,
+        }
+
+    def lan_status(self):
+        return self.lan_manager.status()
+
+    def enable_lan_share(self, host=None, ttl_seconds=LAN_SHARE_DEFAULT_TTL_SECONDS):
+        return self.lan_manager.enable(host=host, ttl_seconds=ttl_seconds)
+
+    def disable_lan_share(self):
+        return self.lan_manager.disable()
+
+    def active_lan_base_url(self):
+        return self.lan_manager.active_base_url()
+
     def pairing_status(self):
         devices = self.store.device_summaries()
+        capabilities = self._pairing_capabilities()
         return {
             "device_id": self.store.device_id,
             "pairs": self._public_pairs(),
             "paired_devices": devices,
-            "loopback_only": True,
-            "lan_exposure": False,
-            "transport_security": "loopback HTTP only; no LAN or TLS exposure in this build",
+            "loopback_only": capabilities["loopback_only"],
+            "lan_exposure": capabilities["lan_exposure"],
+            "transport_security": capabilities["transport_security"],
             "invite_ttl_seconds": 300,
+            "lan_share": capabilities["lan_share"],
         }
 
     def create_invite(self, base_url):
-        """Explicit invite creation: short-lived single-use code, hashed at rest; raw code shown once."""
+        """Explicit invite creation: short-lived single-use 16-character code hashed at rest; raw code shown once."""
 
-        base_url = validate_loopback_base_url(base_url)
+        base_url = validate_peer_base_url(base_url)
+        transport = "lan" if base_url.startswith("wa-lan://") else "loopback"
         now = self._clock()
-        code = "".join(secrets.choice(PAIR_CODE_ALPHABET) for _ in range(8))
+        code = "".join(secrets.choice(PAIR_CODE_ALPHABET) for _ in range(16))
         expires = now + PAIR_INVITE_TTL_US
         self.store.create_invite(_pair_code_hash(code), expires, created_utc_us=now)
         payload = _pair_payload(code, base_url)
         return {
             "url": base_url,
+            "transport": transport,
+            "security": "authenticated X25519 + ChaCha20/HMAC encrypted LAN transport" if transport == "lan" else "loopback HTTP only",
             "code": code,
             "expires_utc_us": expires,
             "ttl_seconds": 300,
@@ -686,17 +727,24 @@ class DigitalActogramService:
         }
 
     def accept_pairing(self, code, joiner_device_id, joiner_base_url):
-        """Accept and consume a short-lived invite from a peer; returns the narrow pair credential once."""
+        """Accept and consume a short-lived invite from a loopback request; returns the narrow pair credential once."""
 
-        if not isinstance(code, str) or not (4 <= len(code) <= 16) or any(ch not in PAIR_CODE_ALPHABET for ch in code):
+        if not isinstance(code, str) or not (4 <= len(code) <= 32) or any(ch not in PAIR_CODE_ALPHABET for ch in code):
             raise ValueError("invalid, expired or used pairing code")
+        return self.accept_pairing_by_hash(_pair_code_hash(code), joiner_device_id, joiner_base_url)
+
+    def accept_pairing_by_hash(self, code_hash, joiner_device_id, joiner_base_url):
+        """Consume a verified invite hash (loopback HTTP or authenticated LAN transport) and create the pair."""
+
+        if not isinstance(code_hash, str) or len(code_hash) != 64:
+            raise ValueError("invalid pairing verifier")
         if not isinstance(joiner_device_id, str) or len(joiner_device_id) > 64 or not joiner_device_id.startswith("dev_"):
             raise ValueError("invalid peer device identifier")
-        joiner_base_url = validate_loopback_base_url(joiner_base_url)
+        joiner_base_url = validate_peer_base_url(joiner_base_url)
         if joiner_device_id == self.store.device_id:
             raise ValueError("cannot pair a device with itself")
         now = self._clock()
-        if not self.store.consume_invite(_pair_code_hash(code), now_us=now):
+        if not self.store.consume_invite(code_hash, now_us=now):
             raise ValueError("invalid, expired or used pairing code")
         pair_id = "pair_" + secrets.token_hex(8)
         token = secrets.token_urlsafe(32)
@@ -709,34 +757,44 @@ class DigitalActogramService:
             "peer_label": label,
         }
 
-    def claim_invite(self, inviter_url, code, own_base_url):
-        """Claim a peer's invite over explicit loopback URL + short code, store pair, and attempt first sync."""
+    def claim_invite(self, inviter_url, code, own_base_url, own_lan_base_url=None):
+        """Claim a peer invite via loopback HTTP or authenticated encrypted wa-lan transport; store pair and first sync."""
 
-        inviter_url = validate_loopback_base_url(inviter_url)
+        inviter_url = validate_peer_base_url(inviter_url)
         own_base_url = validate_loopback_base_url(own_base_url)
-        if not isinstance(code, str) or not (4 <= len(code) <= 16):
+        own_peer_base = validate_peer_base_url(own_lan_base_url) if own_lan_base_url else own_base_url
+        if not isinstance(code, str) or not (4 <= len(code) <= 32):
             raise ValueError("pairing URL and short code are required")
-        body = json.dumps(
-            {"code": code.strip().upper(), "device_id": self.store.device_id, "base_url": own_base_url}
-        ).encode("utf-8")
-        request = urllib.request.Request(
-            inviter_url + "/api/pair/claim",
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
+        normalised_code = code.strip().upper()
+        if inviter_url.startswith("wa-lan://"):
             try:
-                error_body = json.loads(exc.read().decode("utf-8"))
-                message = error_body.get("error", "pairing rejected")
-            except Exception:
-                message = "pairing rejected"
-            raise ValueError(message) from exc
-        except Exception as exc:
-            raise ValueError("inviting device is offline or unreachable") from exc
+                data = claim_pair_lan(inviter_url, normalised_code, self.store.device_id, own_peer_base, timeout=self._peer_timeout)
+            except LanRejected as exc:
+                raise ValueError("pairing rejected: " + str(exc)) from exc
+            except Exception as exc:
+                raise ValueError("inviting device is offline or unreachable") from exc
+        else:
+            body = json.dumps(
+                {"code": normalised_code, "device_id": self.store.device_id, "base_url": own_peer_base}
+            ).encode("utf-8")
+            request = urllib.request.Request(
+                inviter_url + "/api/pair/claim",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                try:
+                    error_body = json.loads(exc.read().decode("utf-8"))
+                    message = error_body.get("error", "pairing rejected")
+                except Exception:
+                    message = "pairing rejected"
+                raise ValueError(message) from exc
+            except Exception as exc:
+                raise ValueError("inviting device is offline or unreachable") from exc
         pair_id = data.get("pair_id")
         token = data.get("pair_token")
         peer_device_id = data.get("peer_device_id")
@@ -748,7 +806,7 @@ class DigitalActogramService:
         return {"pair_id": pair_id, "sync": sync_result, "pairs": self._public_pairs()}
 
     def sync_peer(self, pair_id=None):
-        """Exchange allowlisted local-device payloads with paired loopback peer(s); offline leaves local data intact."""
+        """Exchange allowlisted local-device payloads with paired peers; offline leaves local data intact."""
 
         if pair_id is not None:
             pair = self.store.get_pair(pair_id)
@@ -762,23 +820,29 @@ class DigitalActogramService:
         for pair in pairs:
             request_id = secrets.token_hex(12)
             timestamp = str(self._clock())
-            body = json.dumps(local_payload, separators=(",", ":")).encode("utf-8")
-            request = urllib.request.Request(
-                pair["peer_base_url"].rstrip("/") + "/api/sync/push",
-                data=body,
-                method="POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "X-WA-Pair-Id": pair["pair_id"],
-                    "X-WA-Pair-Token": pair["pair_token"],
-                    "X-WA-Request-Id": request_id,
-                    "X-WA-Timestamp": timestamp,
-                },
-            )
             exported_count = len(local_payload["observations"]) + len(local_payload["live_runs"])
             try:
-                with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
-                    reply = json.loads(response.read().decode("utf-8"))
+                if str(pair["peer_base_url"]).startswith("wa-lan://"):
+                    reply = push_sync_lan(
+                        pair["peer_base_url"], pair["pair_token"], pair["pair_id"],
+                        request_id, timestamp, local_payload, timeout=self._peer_timeout,
+                    )
+                else:
+                    body = json.dumps(local_payload, separators=(",", ":")).encode("utf-8")
+                    request = urllib.request.Request(
+                        pair["peer_base_url"].rstrip("/") + "/api/sync/push",
+                        data=body,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-WA-Pair-Id": pair["pair_id"],
+                            "X-WA-Pair-Token": pair["pair_token"],
+                            "X-WA-Request-Id": request_id,
+                            "X-WA-Timestamp": timestamp,
+                        },
+                    )
+                    with urllib.request.urlopen(request, timeout=self._peer_timeout) as response:
+                        reply = json.loads(response.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     status = "auth_rejected"
@@ -788,6 +852,11 @@ class DigitalActogramService:
                     status = "peer_rejected"
                 else:
                     status = "peer_error"
+                self.store.update_pair_sync(pair["pair_id"], status, at=self._clock())
+                results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": status, "error_code": status})
+                continue
+            except LanRejected as exc:
+                status = "replay_rejected" if str(exc) == "replayed" else ("auth_rejected" if str(exc) == "unauthorized" else "peer_rejected")
                 self.store.update_pair_sync(pair["pair_id"], status, at=self._clock())
                 results.append({"pair_id": pair["pair_id"], "peer_label": pair["peer_label"], "status": status, "error_code": status})
                 continue

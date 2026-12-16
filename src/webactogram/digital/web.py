@@ -32,6 +32,13 @@ class DigitalActogramHTTPServer(ThreadingHTTPServer):
         self.static_dir = Path(static_dir) if static_dir is not None else STATIC_DIR
         super().__init__(server_address, DigitalActogramRequestHandler)
 
+    def server_close(self):
+        try:
+            self.service.disable_lan_share()
+        except Exception:
+            pass
+        super().server_close()
+
 
 class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
     server_version = "WebActogramLocal"
@@ -142,6 +149,9 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                 if path == "/api/pair/status":
                     self._send_json(200, self.server.service.pairing_status())
                     return
+                if path == "/api/lan/status":
+                    self._send_json(200, self.server.service.lan_status())
+                    return
                 if path == "/api/export":
                     fmt = query.get("format", ["json"])[0]
                     fmt, payload = self.server.service.export(fmt)
@@ -169,9 +179,6 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         peer_routes = path in ("/api/sync/push", "/api/pair/claim")
-        if not peer_routes and not self._token_ok():
-            self._send_json(403, {"error": "invalid session token"})
-            return
         try:
             length = int(self.headers.get("Content-Length", "0") or "0")
         except ValueError:
@@ -179,7 +186,11 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
         if length < 0 or length > MAX_BODY_BYTES:
             self._send_json(413, {"error": "request body too large"})
             return
+        # Drain within the bounded limit before an early authorization rejection so Windows does not reset the connection before the 403 response is read.
         raw = self.rfile.read(length) if length else b"{}"
+        if not peer_routes and not self._token_ok():
+            self._send_json(403, {"error": "invalid session token"})
+            return
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else {}
             if not isinstance(payload, dict):
@@ -213,17 +224,29 @@ class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json(200, reply)
                 return
+            if path == "/api/lan/enable":
+                host = payload.get("host")
+                ttl = payload.get("ttl_seconds", 1800)
+                if host is not None and not isinstance(host, str):
+                    raise ValueError("host must be a string")
+                status = self.server.service.enable_lan_share(host=host, ttl_seconds=ttl)
+                self._send_json(200, status)
+                return
+            if path == "/api/lan/disable":
+                self._send_json(200, self.server.service.disable_lan_share())
+                return
             if path == "/api/pair/invite":
-                own_base_url = self._own_base_url()
+                own_base_url = self.server.service.active_lan_base_url() or self._own_base_url()
                 self._send_json(200, self.server.service.create_invite(own_base_url))
                 return
             if path == "/api/pair/join":
                 inviter_url = payload.get("inviter_url")
                 code = payload.get("code")
                 own_base_url = self._own_base_url()
+                own_lan_base_url = self.server.service.active_lan_base_url()
                 if not isinstance(inviter_url, str) or not isinstance(code, str):
                     raise ValueError("inviter URL and short code are required")
-                result = self.server.service.claim_invite(inviter_url, code, own_base_url)
+                result = self.server.service.claim_invite(inviter_url, code, own_base_url, own_lan_base_url=own_lan_base_url)
                 self._send_json(200, result)
                 return
             if path == "/api/sync/now":

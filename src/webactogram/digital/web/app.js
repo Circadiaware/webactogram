@@ -62,11 +62,23 @@
   }
 
   function toast(message) {
+    var region = els['toast-region'];
+    region.innerHTML = '';
     var node = document.createElement('div');
     node.className = 'toast';
-    node.textContent = message;
-    els['toast-region'].appendChild(node);
-    setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 4800);
+    node.setAttribute('role', 'status');
+    var text = document.createElement('span');
+    text.textContent = message;
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', 'Dismiss message');
+    close.textContent = '\u00d7';
+    close.addEventListener('click', function () { if (node.parentNode) node.parentNode.removeChild(node); });
+    node.appendChild(text);
+    node.appendChild(close);
+    region.appendChild(node);
+    setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 5200);
   }
 
   function sourceById(id) {
@@ -239,6 +251,9 @@
     if (state.api.pairs && state.api.pairs.length) {
       var pairCount = state.api.pairs.length;
       pills.push('<span class="status-pill"><span class="dot"></span>' + pairCount + ' paired device' + (pairCount === 1 ? '' : 's') + '</span>');
+    }
+    if (state.api.lan_share && state.api.lan_share.active) {
+      pills.push('<span class="status-pill warn"><span class="dot"></span>LAN sharing active</span>');
     }
     els['topbar-status'].innerHTML = pills.join('');
   }
@@ -561,15 +576,25 @@
       '<button type="button" class="choice-card" data-setup-choice="shared" aria-pressed="' + (shared ? 'true' : 'false') + '"><strong><span class="radio"></span>Shared or family device</strong><span>More than one person uses this device or profile; activity cannot be attributed to one person.</span></button></div>' +
       (shared ? '<div class="setup-refusal"><strong>Collection refused for shared or family devices.</strong> Pooling their activity under one person would fabricate attribution and violate the privacy boundary. No source will be enabled from this choice.</div>' : '') +
       (sole ? '<h3 class="setup-h2">Choose sources to enable</h3><p class="setup-p">Each selected source uses a narrow read-only timestamp query or timestamp-only recency probe. No URL, title, page text, application identity, key value or cursor position is selected, stored, logged or exported.</p><div class="setup-source-list">' + sourceRows + '</div>' +
-        '<div class="setup-capability"><h4>Included in this build</h4><p>Retrospective browser history formats on Windows, macOS and Linux (Chromium-family profiles, Firefox and Safari) plus timestamp-only live sampling with explicit poll cadence/window and sampling tape. Windows uses GetLastInputInfo recency without hooks or key content; Linux reports real unavailability when the session has no portable input-recency API; the macOS ioreg HIDIdleTime fallback is capability-qualified and unverified on a real Mac. Direct input, monitored quiet, unavailable and indirect history remain distinct states, and views or exports never delete stored history. Explicit loopback pairing and local-first sync use a locally generated QR, loopback URL and short-lived single-use code; unpaired or replayed requests are rejected.</p></div>' +
-        '<div class="setup-capability"><h4>Not included yet &mdash; shown honestly, not simulated</h4><p>LAN/TLS peer transport, mobile editions, Android Usage Access and iOS report-extension adapters, a foreground-launched background service option, and optional personal-only research/screening layers are later milestones. Live samples run only while enabled, configured and this page or the foreground collector is running; closed or OS-suspended periods stay gaps. No placeholder input generator, fake QR code or inert short code is shipped.</p></div>' : '') +
+        '<div class="setup-capability"><h4>Included in this build</h4><p>Retrospective browser history formats on Windows, macOS and Linux (Chromium-family profiles, Firefox and Safari) plus timestamp-only live sampling with explicit poll cadence/window and sampling tape. Windows uses GetLastInputInfo recency without hooks or key content; Linux reports real unavailability when the session has no portable input-recency API; the macOS ioreg HIDIdleTime fallback is capability-qualified and unverified on a real Mac. Direct input, monitored quiet, unavailable and indirect history remain distinct states, and views or exports never delete stored history. Explicit loopback pairing is the default; per-session local-network sharing can be enabled for a private LAN interface and uses ephemeral X25519 with ChaCha20/HMAC authenticated encryption, locally generated QR, short-lived single-use code and replay rejection.</p></div>' +
+        '<div class="setup-capability"><h4>Not included yet &mdash; shown honestly, not simulated</h4><p>Mobile editions, Android Usage Access and iOS report-extension adapters, a foreground-launched background service option, and optional personal-only research/screening layers are later milestones. Live samples run only while enabled, configured and this page or the foreground collector is running; closed or OS-suspended periods stay gaps. No placeholder input generator, fake QR code or inert short code is shipped.</p></div>' : '') +
       '</div><div class="modal-foot"><div class="note">WebActogram is not a medical device and does not diagnose, score or validate sleep. Missing browser periods and live sampling gaps are unavailable, not quiet.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button type="button" class="btn accent" id="setup-submit"' + (canSubmit ? '' : ' disabled') + '>Enable selected sources</button></div></div></div>';
   }
 
   function renderInvite() {
     var pairs = (state.api && state.api.pairs) || [];
     var devices = (state.api && state.api.paired_devices) || [];
-    var pairing = (state.api && state.api.pairing) || { loopback_only: true, lan_exposure: false, transport_security: 'loopback HTTP only; no LAN or TLS exposure in this build' };
+    var pairing = (state.api && state.api.pairing) || { loopback_only: true, lan_exposure: false, transport_security: 'loopback HTTP only' };
+    var lan = (state.api && state.api.lan_share) || { active: false, hosts: [] };
+    var lanHtml = '';
+    if (lan.active) {
+      var remaining = Math.max(0, Number(lan.remaining_seconds || 0));
+      lanHtml = '<div class="setup-capability"><h4>Local-network sharing active &middot; encrypted transport</h4><p><strong>' + esc(lan.base_url) + '</strong> is the active LAN pairing URL for this session. Expires in ' + esc(remaining) + ' s or when you stop sharing. ' + esc(lan.security) + '. <button type="button" class="btn ghost small" id="lan-disable">Stop sharing</button></p><p class="source-capability">' + esc(lan.firewall_guidance) + '</p></div>';
+    } else {
+      var hostOpts = (lan.hosts || []).map(function (h) { return '<option value="' + esc(h) + '">' + esc(h) + '</option>'; }).join('');
+      lanHtml = '<div class="setup-capability"><h4>Local-network sharing is off &middot; standalone loopback only</h4><p>Default launch binds only 127.0.0.1. You can explicitly enable a per-session listener on one private LAN interface for encrypted pairing and sync with another device. ' + esc(lan.firewall_guidance || 'No firewall rule is modified.') + '</p>' +
+        ((lan.hosts && lan.hosts.length) ? '<div class="live-controls"><label class="tool-label" for="lan-host">LAN interface</label><select class="input" id="lan-host">' + hostOpts + '</select><button type="button" class="btn accent small" id="lan-enable">Enable LAN sharing for 30 min</button><span class="chip ghost">Explicit opt-in</span></div>' : '<p class="source-capability">No private local-network interface was discovered; LAN sharing cannot be enabled on this machine right now. Loopback pairing remains available.</p>') + '</div>';
+    }
     var pairRows = pairs.length ? pairs.map(function (pair) {
       var last = pair.last_sync_utc_us ? new Date(Math.floor(pair.last_sync_utc_us / 1000)).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'never';
       return '<div class="device-row"><span class="device-dot coral"></span><div><div class="device-name">' + esc(pair.peer_label) + '<small>' + esc(pair.peer_device_id) + '</small></div>' +
@@ -584,17 +609,18 @@
       '<div class="pair-host-top"><div><div class="qr-box">' + invite.qr_svg + '</div><div class="qr-caption">Local QR &middot; offline generated</div></div>' +
       '<div class="invite-facts"><div class="fact-line"><span class="k">Manual URL</span><span class="v"><strong>' + esc(invite.url) + '</strong></span></div>' +
       '<div class="fact-line"><span class="k">Short code &middot; single use &middot; expires in 5 minutes</span><span class="v"><strong>' + esc(invite.code) + '</strong></span></div>' +
+      '<div class="fact-line"><span class="k">Transport</span><span class="v">' + esc(invite.transport === 'lan' ? 'Encrypted local-network transport (active LAN URL)' : 'Loopback only (default, same machine)') + ' &middot; ' + esc(invite.security) + '</span></div>' +
       '<div class="fact-line"><span class="k">QR payload</span><span class="v">' + esc(invite.payload) + '</span></div></div></div>' +
-      '<ol class="invite-steps"><li><span class="num">1</span><span>On the other instance open <b>Invite device</b> and enter this URL and short code in the join form, or use the QR when a supported scanner is available.</span></li><li><span class="num">2</span><span>Only loopback peers on this machine are accepted in this build; LAN exposure and TLS are not enabled. The code is single-use, short-lived and stored hashed here.</span></li></ol>'
+      '<ol class="invite-steps"><li><span class="num">1</span><span>On the other instance open <b>Invite device</b> and enter this URL and short code in the join form, or use the QR when a supported scanner is available.</span></li><li><span class="num">2</span><span>The code is single-use, short-lived and stored hashed here. ' + (invite.transport === 'lan' ? 'LAN peers must run both devices on the same trusted local network; the other device can join directly, and enabling sharing there too allows symmetric sync.' : 'Loopback invites work only on this machine; enable LAN sharing for a pairing URL reachable by another device.') + '</span></li></ol>'
     ) : '<p class="panel-note">No active invite. Creating one is an explicit pairing action; it shows a locally generated QR, manual loopback URL and short-lived single-use code. No external service is contacted.</p>';
-    els['invite-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Explicit opt-in pairing &middot; loopback sync</div><h2 class="modal-title">Invite device</h2><p class="modal-sub">Pair this device with another local WebActogram instance. Pairing is explicit and reversible by local data control; the transport in this build is loopback HTTP only, with no LAN exposure, TLS, external service or internet dependency.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close pairing">&times;</button></div>' +
-      '<div class="modal-body"><p class="panel-note pair-note">This device: <strong>' + esc(state.api.device_id) + '</strong> &middot; ' + esc(pairing.transport_security) + '</p>' +
+    els['invite-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Explicit opt-in pairing &middot; loopback or encrypted LAN</div><h2 class="modal-title">Invite device</h2><p class="modal-sub">Pair this device with another WebActogram instance. Default launch stays loopback-only; enabling local-network sharing for a session exposes one private LAN interface and uses ephemeral X25519 handshakes with ChaCha20 + HMAC authenticated encryption. No external service, internet dependency, plaintext LAN transport or automatic firewall change is used.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close pairing">&times;</button></div>' +
+      '<div class="modal-body"><p class="panel-note pair-note">This device: <strong>' + esc(state.api.device_id) + '</strong> &middot; ' + esc(pairing.transport_security) + '</p>' + lanHtml +
       (deviceRows ? '<div class="export-fields">' + deviceRows + '</div>' : '') +
       '<div class="pair-grid"><div class="pair-col host"><div class="pair-col-kicker"><span class="step-no">Host / either direction</span><span class="chip teal">Local QR + URL + code</span></div><h3>Invite a device</h3>' +
       '<button type="button" class="btn accent small" id="pair-create">Create local invite</button>' + inviteHtml + '</div>' +
       '<div class="pair-col peer"><div class="pair-col-kicker"><span class="step-no">Join an invite</span><span class="chip ghost">Manual URL + short code</span></div><h3>Pair and sync now</h3>' +
-      '<label class="tool-label" for="pair-url">Inviter loopback URL</label><input class="date-input pair-input" id="pair-url" type="text" placeholder="http://127.0.0.1:PORT" autocomplete="off">' +
-      '<label class="tool-label" for="pair-code">Short code</label><input class="date-input pair-input" id="pair-code" type="text" placeholder="8-character code" autocomplete="off">' +
+      '<label class="tool-label" for="pair-url">Inviter URL (active LAN URL or loopback URL)</label><input class="date-input pair-input" id="pair-url" type="text" placeholder="wa-lan://192.168.1.10:PORT or http://127.0.0.1:PORT" autocomplete="off">' +
+      '<label class="tool-label" for="pair-code">Short code</label><input class="date-input pair-input" id="pair-code" type="text" placeholder="16-character code" autocomplete="off">' +
       '<div class="live-controls"><button type="button" class="btn primary small" id="pair-join">Pair and sync</button><span class="chip ghost">Explicit action required</span></div>' +
       '<p class="source-capability">Only allowlisted timestamps, live sampling runs, cadence, observed offsets and pseudonymous device provenance are exchanged. Unpaired, malformed, stale and replayed requests are rejected. Same-bin events from different devices are shown with per-device provenance, never labeled simultaneous.</p></div></div>' +
       '<h3 class="setup-h2 pair-devices-title">Paired devices</h3><div class="device-list">' + pairRows + '</div></div>' +
@@ -864,6 +890,28 @@
           state.visible.delete(toggleId);
         } else state.visible.add(toggleId);
         renderAll();
+        return;
+      }
+      if (target.id === 'lan-enable') {
+        var hostEl = document.getElementById('lan-host');
+        var chosenHost = hostEl ? hostEl.value : null;
+        api('/api/lan/enable', { method: 'POST', body: JSON.stringify({ host: chosenHost, ttl_seconds: 1800 }) })
+          .then(function (status) {
+            state.invite = null;
+            toast('Local-network sharing enabled on ' + status.base_url + ' for this session; encrypted transport only. No firewall rule was changed.');
+            return reloadAll().then(function () { if (els['invite-dialog'].open) renderInvite(); });
+          })
+          .catch(function (err) { toast(err.message); });
+        return;
+      }
+      if (target.id === 'lan-disable') {
+        api('/api/lan/disable', { method: 'POST', body: '{}' })
+          .then(function () {
+            state.invite = null;
+            toast('Local-network sharing stopped; the LAN listener is closed and loopback-only mode is restored.');
+            return reloadAll().then(function () { if (els['invite-dialog'].open) renderInvite(); });
+          })
+          .catch(function (err) { toast(err.message); });
         return;
       }
       if (target.id === 'pair-create') {
