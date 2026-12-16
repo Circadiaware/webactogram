@@ -1,0 +1,188 @@
+"""Loopback-only HTTP server for the offline R1a-styled digital actogram GUI."""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+STATIC_DIR = Path(__file__).resolve().parent / "web"
+TOKEN_MARKER = "__WA_TOKEN__"
+MAX_BODY_BYTES = 1_048_576
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+}
+ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+class DigitalActogramHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, server_address, service, token=None, static_dir=None):
+        self.service = service
+        self.token = token or secrets.token_urlsafe(24)
+        self.static_dir = Path(static_dir) if static_dir is not None else STATIC_DIR
+        super().__init__(server_address, DigitalActogramRequestHandler)
+
+
+class DigitalActogramRequestHandler(BaseHTTPRequestHandler):
+    server_version = "WebActogramLocal"
+    sys_version = ""
+
+    def log_message(self, format, *args):
+        """Suppress request logs so local paths or query strings never become diagnostics."""
+
+    def _host_allowed(self):
+        host_header = self.headers.get("Host", "")
+        hostname = host_header
+        if hostname.startswith("["):
+            hostname = hostname.split("]", 1)[0] + "]"
+        else:
+            hostname = hostname.split(":", 1)[0]
+        return hostname in ALLOWED_HOSTS
+
+    def _send(self, status, body, content_type, extra_headers=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        )
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _send_json(self, status, payload, extra_headers=None):
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
+        self._send(status, body, "application/json; charset=utf-8", extra_headers)
+
+    def _token_ok(self):
+        supplied = self.headers.get("X-WebActogram-Token", "")
+        return bool(supplied) and secrets.compare_digest(supplied, self.server.token)
+
+    def _static(self, relative):
+        target = (self.server.static_dir / relative).resolve()
+        base = self.server.static_dir.resolve()
+        if base not in target.parents and target != base:
+            return None
+        if not target.is_file():
+            return None
+        return target
+
+    def do_GET(self):
+        if not self._host_allowed():
+            self._send_json(403, {"error": "forbidden host"})
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        try:
+            if path == "/":
+                html = (self.server.static_dir / "index.html").read_text(encoding="utf-8")
+                html = html.replace(TOKEN_MARKER, self.server.token)
+                self._send(200, html, CONTENT_TYPES[".html"])
+                return
+            if path in ("/app.js", "/r1a.css", "/app.css"):
+                target = self._static(path.lstrip("/"))
+                if target is None:
+                    self._send_json(404, {"error": "not found"})
+                    return
+                self._send(200, target.read_bytes(), CONTENT_TYPES[target.suffix])
+                return
+            if path.startswith("/api/"):
+                if not self._token_ok():
+                    self._send_json(403, {"error": "invalid session token"})
+                    return
+                query = urllib.parse.parse_qs(parsed.query)
+                if path == "/api/state":
+                    self._send_json(200, self.server.service.state())
+                    return
+                if path == "/api/view":
+                    payload = self.server.service.view(
+                        query.get("start", [""])[0],
+                        query.get("end", [""])[0],
+                        query.get("bin", ["30"])[0],
+                        query.get("offset", ["0"])[0],
+                    )
+                    self._send_json(200, payload)
+                    return
+                if path == "/api/bin":
+                    payload = self.server.service.bin_details(
+                        query.get("date", [""])[0],
+                        query.get("bin", ["30"])[0],
+                        query.get("index", ["0"])[0],
+                        query.get("offset", ["0"])[0],
+                    )
+                    self._send_json(200, payload)
+                    return
+                if path == "/api/export":
+                    fmt = query.get("format", ["json"])[0]
+                    fmt, payload = self.server.service.export(fmt)
+                    filename = "webactogram-observations-all.{}".format(fmt)
+                    headers = {"Content-Disposition": 'attachment; filename="{}"'.format(filename)}
+                    if fmt == "json":
+                        self._send_json(200, payload, headers)
+                    else:
+                        self._send(200, payload, "text/csv; charset=utf-8", headers)
+                    return
+            self._send_json(404, {"error": "not found"})
+        except (ValueError, KeyError) as exc:
+            self._send_json(400, {"error": str(exc) if isinstance(exc, ValueError) else "unknown source"})
+        except Exception:
+            self._send_json(500, {"error": "internal error"})
+
+    def do_POST(self):
+        if not self._host_allowed():
+            self._send_json(403, {"error": "forbidden host"})
+            return
+        if not self._token_ok():
+            self._send_json(403, {"error": "invalid session token"})
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            length = 0
+        if length < 0 or length > MAX_BODY_BYTES:
+            self._send_json(413, {"error": "request body too large"})
+            return
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object expected")
+        except (ValueError, UnicodeDecodeError):
+            self._send_json(400, {"error": "invalid JSON body"})
+            return
+        try:
+            if parsed.path == "/api/consent":
+                source_id = payload.get("source_id", "")
+                action = payload.get("action", "")
+                if not isinstance(source_id, str) or not isinstance(action, str):
+                    raise ValueError("source_id and action are required")
+                source = self.server.service.set_consent(source_id, action)
+                self._send_json(200, {"source": source})
+                return
+            if parsed.path == "/api/refresh":
+                self._send_json(200, self.server.service.refresh())
+                return
+            self._send_json(404, {"error": "not found"})
+        except (ValueError, KeyError) as exc:
+            self._send_json(400, {"error": str(exc) if isinstance(exc, ValueError) else "unknown source"})
+        except Exception:
+            self._send_json(500, {"error": "internal error"})

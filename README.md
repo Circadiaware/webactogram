@@ -43,6 +43,12 @@ More options, such as the sampling frequency (and hence granularity of the actog
 
 ```webactogram --help```
 
+## Digital actogram (personal edition)
+
+The new offline digital actogram application is launched with `webactogram-gui` after installation (or `python -m webactogram.digital` from a source checkout). It opens a loopback-only graphical interface styled from the reviewed personal R1a design, with deliberate per-source opt-in, pause and stop, retrospective timestamp-only acquisition, an immutable local SQLite store that keeps all eligible history, refresh, bin inspection, 24-hour and 48-hour views, date filters and full-history JSON/CSV exports.
+
+Only timestamps and allowlisted provenance fields are read from personal, sole-user browser history files with narrow read-only queries; titles, URLs, page content, application names, keys and cursor positions are never selected, stored, logged or exported. Shared or family device histories are refused because they cannot be attributed to one person. The legacy `webactogram` command-line interface described below remains available unchanged as a separate path. Live collection, OS adapters, mobile editions and pairing are later implementation milestones and are not simulated in this build; see `docs/plans/digital-actogram-implementation.md` for the implementation queue and contracts.
+
 ## Description
 WebActogram is a tool that generates an activity graph, called an online actogram, from web browsers history files. It supports various browsers including Google Chrome, Mozilla Firefox and Safari history files (full list of supported browsers [here](https://browser-history.readthedocs.io/en/latest/browsers.html)).
 
