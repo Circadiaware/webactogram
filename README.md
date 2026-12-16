@@ -76,37 +76,37 @@ The limitations are however as follows:
 How the actogram is plotted was inspired by [this UCSD tutorial](https://ccb.ucsd.edu/the-bioclock-studio/education-resources/basics/part2.html) and [this scientific paper](https://doi.org/10.1186/1741-7007-8-93).
 
 ## Usage
-Plots are easily generated from the command line by typing the following command:
+Plots are generated from the command line by typing the following command:
 
-```webactogram```
-
-Plots will be saved in a new sub-folder called "actograms" with appropriate timestamp and description. 
-
-The software now supports command line arguments for additional customizability.
-For example: 
-
-```python actogram.py --freq '15T' --daily_blur 3 --start '2020-01-01' ```
-
-```python actogram.py --freq '30T' --printer_friendly True```
-
-```python actogram.py --dims (8,8)```
-
-Where: 
-
+```bash
+webactogram
 ```
---freq determines the granularity of binned online/offline periods (default is 15 minutes increments, ex.  --freq '15T')
 
---start_date sets initial date to plot from, default is 180 days ago (ex. --start_date '2022-01-01')
+Plots are saved in a new sub-folder called `actograms` in the current working directory, with the date in the PNG filename (`actogram_horizontal_<YYYY-MM-DD>.png`) and a CSV file of the browser visits (`visits.csv`). The actogram is also displayed in a window after generation.
 
---daily_blur applies median filtering between days (off by default, ex. --daily_blur 3)  
+The command line options are listed by `webactogram --help` and documented here:
 
---period_blur applies median filtering between binned time periods (off by default, ex. --period_blur 5)
+- `--freq <str>`: frequency (granularity) of the binned online/offline periods; default `'15min'` (15 minutes), and legacy aliases such as `'15T'` are still accepted, for example `--freq '30min'`.
+- `--start <str>`: initial date to plot from, as an ISO date string; default `'2021-08-01'`, for example `--start '2022-01-01'`. The special value `'available'` sets the start date to `2000-01-01`.
+- `--end <str>`: end date of the actogram, as an ISO date `YYYY-MM-DD`, inclusive through the end of the requested day; default is yesterday at the end of the day, for example `--end '2022-02-01'`.
+- `--hourly_blur <int>`: median filtering between binned time periods; default `0` (off), for example `--hourly_blur 5`.
+- `--daily_blur <int>`: median filtering between days; default `0` (off), for example `--daily_blur 3`.
+- `--normalize <int>`: normalizes search frequency against the maximum, then applies a binary mask (plot shows periods with some search history versus none); default `True` (on), pass `--normalize 0` to disable or `--normalize 1` to enable.
+- `--printer_friendly`: shows activity in black on white (printer friendly); default `False`, enable with `--printer_friendly` (this option takes no value).
+- `--png`: saves the actogram as a PNG; default `True`.
+- `--csv`: saves the browser visits as a CSV; default `True`.
+- `--show`: shows the actogram in a window after generation; default `True`.
+- `--landscape`: horizontal orientation (otherwise vertical); default `True`.
+- `--legacy`: uses the old internal method to import browser histories instead of the external `browser-history` module (which supports more browsers and imports all profiles); default `False`, enable with `--legacy` (this option takes no value).
 
---normalize normalizes search frequency against max, then applies binary mask (plot shows periods of some search history vs. none, on by default)
+**Current limitation:** `--png`, `--csv`, `--show` and `--landscape` are `store_true` options with a default of `True` in the current CLI implementation. They are therefore effectively always enabled: passing them changes nothing and there is no command-line way to disable them. In particular, PNG and CSV export, the display window and horizontal orientation are always on.
 
---dims sets the relative dimensions of generated actogram plot (ex. --dims (4, 6))
+Examples:
 
---printer_friendly sets whether activity is shown in black on white (friendly) or vice versa (False by default, ex. --printer_friendly True)
+```bash
+webactogram --freq '15min' --daily_blur 3 --start '2020-01-01'
+webactogram --freq '30min' --printer_friendly
+webactogram --start '2022-01-01' --end '2022-02-01' --hourly_blur 5 --legacy
 ```
 
 ## Privacy statement
