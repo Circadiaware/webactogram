@@ -45,6 +45,12 @@ def test_personal_and_participant_artifacts_are_separate_and_participant_omits_p
     assert ".research{" not in participant_blob and "hyp-band" not in participant_blob
     assert "personal build" not in participant_blob.lower()
     assert "participant build" in participant_blob.lower()
+    for blob in (personal_blob, participant_blob):
+        assert "Pairing and mobile adapters are not included" not in blob
+        assert "accepted 26-check synthetic E2E" in blob
+        assert "iOS source remains uncompiled and unverified on this host" in blob
+        assert "camera QR scanner" in blob and "background or automatic sync" in blob and "cloud service" in blob
+        assert "desktop-joining-Android/reverse pairing" in blob and "two-host physical LAN/firewall traversal" in blob
 
     # Participant keeps the real observation graph, pairing/sync and all local exports.
     for token in ("pair-create", "pair-join", "data-sync-now", "download-svg", "download-png", "download-json", "download-csv", "/api/export", "renderGrid", "sampling tape"):
