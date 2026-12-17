@@ -66,7 +66,7 @@ def test_android_java_sources_are_framework_only_and_never_read_content_or_event
     schema = store.lower().split("create table observations", 1)[1].split("without rowid", 1)[0]
     for forbidden_col in ("title", "url", "package_name", "class_name", "extras"):
         assert forbidden_col not in schema
-    for token in ("CREATE TABLE IF NOT EXISTS pairs", "CREATE TABLE IF NOT EXISTS invites", "CREATE TABLE IF NOT EXISTS seen_requests", "CREATE TABLE IF NOT EXISTS live_runs", "CREATE TABLE IF NOT EXISTS synced_observations", "CREATE VIEW IF NOT EXISTS all_observations", "timestamp_utc_us", "uiSourceKey", "localSyncPage", "importSyncPayload"):
+    for token in ("CREATE TABLE IF NOT EXISTS pairs", "CREATE TABLE IF NOT EXISTS invites", "CREATE TABLE IF NOT EXISTS seen_requests", "CREATE TABLE IF NOT EXISTS live_runs", "CREATE TABLE IF NOT EXISTS synced_observations", "CREATE VIEW all_observations", "INSERT OR IGNORE INTO synced_observations", "device_id = COALESCE((SELECT value FROM meta WHERE key='device_id'), '')", "timestamp_utc_us", "uiSourceKey", "localSyncPage", "importSyncPayload", "SyncRules.isValidOffset", "SyncRules.isValidCadence", "SyncRules.isValidEvidenceKind", "SyncRules.isValidLiveState", "SyncRules.isValidTickCount"):
         assert token in store, token
     assert 'cv.put("timestamp_utc_us", item.getLong("timestamp_utc_us"))' in store
     bridge = sources["NativeBridge.java"]
@@ -99,6 +99,7 @@ def test_shared_mobile_ui_has_offline_contract_and_no_inline_style_attributes():
         assert token in js, token
     for token in ("btn-pairing", "pairing-dialog", "lan-enable", "lan-disable", "pair-create", "pair-join", "data-sync-now", "wa-lan://", "lan-countdown", "Stop sharing", "Local QR + URL + code", "camera scanner"):
         assert token in js or token in html, token
+    assert "timestamp_utc_us" in js and "paired_devices" in js
     assert "window.WebActogramNative" in js
     assert "Optional research/screening layers are later milestones." in js
 
@@ -141,12 +142,13 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     for token in ("import CryptoKit", "Curve25519.KeyAgreement", "chacha20Xor", "hkdfSha256", "hmacSha256", "parseClientHello", "parseServerHello", "sealFrame", "openFrame", "wa-lan-v1"):
         assert token in lan_crypto_swift, token
     lan_service_swift = (ios / "MobileLanService.swift").read_text(encoding="utf-8")
-    for token in ("wa-lan://", "purposePairClaim", "purposeSyncPush", "NWListener", "NWConnection", "ttl_seconds", "remaining_seconds", "plaintext LAN transport", "importSyncPayload", "localSyncPage", "Stop sharing", "connectionQueue", "requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(chosen), port: .any)", "listenerIsActive", "cancelListenerLocked", "canonicalPrivateIpv4", "strictNonNegativeInt", "exactDictionaryArray", "accessLock.lock()"):
+    for token in ("wa-lan://", "purposePairClaim", "purposeSyncPush", "NWListener", "NWConnection", "ttl_seconds", "remaining_seconds", "plaintext LAN transport", "importSyncPayload", "localSyncPage", "Stop sharing", "connectionQueue", "requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(chosen), port: .any)", "listenerIsActive", "cancelListenerLocked", "canonicalPrivateIpv4", "strictNonNegativeInt", "exactDictionaryArray", "accessLock.lock()", "connectionSlots.wait", "9223372036854775808.0", "return data.pairs ?? []", "return (data.pairs ?? []).first", "return (data.invites ?? []).filter", "live_tick_count"):
         assert token in lan_service_swift, token
     assert "WA_LAN_PORT" not in lan_service_swift
     assert "abs(now - timestampUs)" not in lan_service_swift
+    assert "func ensureSyncedSource" not in lan_service_swift
     observation_store_swift = (ios / "ObservationStore.swift").read_text(encoding="utf-8")
-    for token in ("accessLock.lock()", "timestampUtcUs", "live_runs", "data.liveRuns", "synced source is read-only"):
+    for token in ("accessLock.lock()", "timestampUtcUs", "live_runs", "data.liveRuns", "synced source is read-only", "origin_source_id", "remoteGroups", 'source.consent != "synced"', "func uiSourceKey(deviceId:", "uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId)"):
         assert token in observation_store_swift, token
     bridge_swift = (ios / "NativeBridge.swift").read_text(encoding="utf-8")
     assert "lanQueue.async" in bridge_swift

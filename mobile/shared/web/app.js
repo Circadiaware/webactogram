@@ -476,7 +476,7 @@
 
   function renderExport() {
     var h = state.api.history || {};
-    var fields = ['device_id', 'source_id', 'evidence_kind', 'timestamp_utc_ms', 'timestamp_utc', 'observed_offset_minutes', 'cadence_seconds', 'acquired_utc_ms'];
+    var fields = ['device_id', 'source_id', 'evidence_kind', 'timestamp_utc_ms', 'timestamp_utc_us', 'timestamp_utc', 'observed_offset_minutes', 'cadence_seconds', 'acquired_utc_ms'];
     els['export-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Local export &middot; full history</div><h2 class="modal-title">Export stored observations</h2><p class="modal-sub">JSON and CSV always include every stored observation. SVG and PNG graph exports show the current derived view only. Fields are allowlisted: no package/class identities, titles, URLs, content, keys, cursor positions or profile paths can appear.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close export">&times;</button></div>' +
       '<div class="modal-body"><p class="panel-note">Stored observations: <strong>' + esc(h.observation_count || 0) + '</strong>. Exported record count: <strong>' + esc(h.observation_count || 0) + '</strong> (full store).</p><div class="export-fields">' + fields.map(function (f) { return '<span class="field-chip">' + esc(f) + '</span>'; }).join('') + '</div>' +
       '<p class="panel-note">Exports are generated locally into this app&rsquo;s documents area and are never uploaded or shared automatically.</p>' +

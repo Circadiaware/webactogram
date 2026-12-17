@@ -61,6 +61,7 @@ public class AndroidStore extends SQLiteOpenHelper {
     }
 
     private void createSyncSchema(SQLiteDatabase db) {
+        ensureMeta(db, "device_id", "dev_" + randomHex(8));
         db.execSQL("CREATE TABLE IF NOT EXISTS live_runs ("
                 + "device_id TEXT NOT NULL, source_id TEXT NOT NULL, state TEXT NOT NULL, "
                 + "cadence_seconds INTEGER NOT NULL, window_seconds INTEGER NOT NULL, observed_offset_minutes INTEGER, "
@@ -85,9 +86,14 @@ public class AndroidStore extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_synced_observations_us ON synced_observations(timestamp_utc_us)");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS synced_observations_no_update BEFORE UPDATE ON synced_observations BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS synced_observations_no_delete BEFORE DELETE ON synced_observations BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END");
-        db.execSQL("CREATE VIEW IF NOT EXISTS all_observations AS "
+        db.execSQL("INSERT OR IGNORE INTO synced_observations (device_id, source_id, evidence_kind, timestamp_utc_us, observed_offset_minutes, cadence_seconds, acquired_utc_us) "
+                + "SELECT device_id, source_id, evidence_kind, timestamp_utc_ms * 1000, observed_offset_minutes, cadence_seconds, acquired_utc_ms * 1000 FROM observations "
+                + "WHERE device_id != COALESCE((SELECT value FROM meta WHERE key='device_id'), '')");
+        db.execSQL("DROP VIEW IF EXISTS all_observations");
+        db.execSQL("CREATE VIEW all_observations AS "
                 + "SELECT device_id, source_id, evidence_kind, timestamp_utc_ms, timestamp_utc_ms * 1000 AS timestamp_utc_us, "
                 + "observed_offset_minutes, cadence_seconds, acquired_utc_ms, acquired_utc_ms * 1000 AS acquired_utc_us FROM observations "
+                + "WHERE device_id = COALESCE((SELECT value FROM meta WHERE key='device_id'), '') "
                 + "UNION ALL "
                 + "SELECT device_id, source_id, evidence_kind, timestamp_utc_us / 1000 AS timestamp_utc_ms, timestamp_utc_us, "
                 + "observed_offset_minutes, cadence_seconds, acquired_utc_us / 1000 AS acquired_utc_ms, acquired_utc_us FROM synced_observations");
@@ -693,7 +699,7 @@ public class AndroidStore extends SQLiteOpenHelper {
         if (value == JSONObject.NULL) return null;
         if (!isIntegral(value)) throw new IllegalArgumentException("observed_offset_minutes must be an integer or null");
         long v = ((Number) value).longValue();
-        if (v < -720L || v > 840L) throw new IllegalArgumentException("observed_offset_minutes out of range");
+        if (!SyncRules.isValidOffset(v)) throw new IllegalArgumentException("observed_offset_minutes out of range");
         return v;
     }
 
@@ -732,7 +738,7 @@ public class AndroidStore extends SQLiteOpenHelper {
             Object sourceValue = item.get("source_id");
             if (!(sourceValue instanceof String) || ((String) sourceValue).length() == 0 || ((String) sourceValue).length() > 128) throw new IllegalArgumentException("invalid source identifier");
             Object kindValue = item.get("evidence_kind");
-            if (!"indirect_history".equals(kindValue) && !"direct_input".equals(kindValue)) throw new IllegalArgumentException("invalid evidence kind");
+            if (!(kindValue instanceof String) || !SyncRules.isValidEvidenceKind((String) kindValue)) throw new IllegalArgumentException("invalid evidence kind");
             long ts = requireIntegral(item, "timestamp_utc_us");
             if (!SyncRules.isValidUtcTimestampUs(ts, nowUs)) throw new IllegalArgumentException("invalid observation timestamp");
             nullableOffset(item, "observed_offset_minutes");
@@ -740,7 +746,7 @@ public class AndroidStore extends SQLiteOpenHelper {
             if (cadenceValue != JSONObject.NULL) {
                 if (!isIntegral(cadenceValue)) throw new IllegalArgumentException("invalid cadence");
                 long cadence = ((Number) cadenceValue).longValue();
-                if (cadence < 1 || cadence > 3600) throw new IllegalArgumentException("invalid cadence");
+                if (!SyncRules.isValidCadence(cadence)) throw new IllegalArgumentException("invalid cadence");
             }
             long acquired = requireIntegral(item, "acquired_utc_us");
             if (acquired <= 0) throw new IllegalArgumentException("invalid acquisition time");
@@ -756,15 +762,15 @@ public class AndroidStore extends SQLiteOpenHelper {
             Object sourceValue = run.get("source_id");
             if (!(sourceValue instanceof String) || ((String) sourceValue).length() == 0 || ((String) sourceValue).length() > 128) throw new IllegalArgumentException("invalid source identifier");
             Object stateValue = run.get("state");
-            if (!"direct_input".equals(stateValue) && !"monitored_quiet".equals(stateValue) && !"unavailable".equals(stateValue)) throw new IllegalArgumentException("invalid live state");
+            if (!(stateValue instanceof String) || !SyncRules.isValidLiveState((String) stateValue)) throw new IllegalArgumentException("invalid live state");
             long cadence = requireIntegral(run, "cadence_seconds");
             long window = requireIntegral(run, "window_seconds");
-            if (cadence < 1 || cadence > 3600 || window < 1 || window > 3600) throw new IllegalArgumentException("invalid live cadence/window");
+            if (!SyncRules.isValidCadence(cadence) || !SyncRules.isValidCadence(window)) throw new IllegalArgumentException("invalid live cadence/window");
             nullableOffset(run, "observed_offset_minutes");
             long start = requireIntegral(run, "start_utc_us");
             if (!SyncRules.isValidUtcTimestampUs(start, nowUs)) throw new IllegalArgumentException("invalid live run start");
             long ticks = requireIntegral(run, "tick_count");
-            if (ticks < 1 || ticks > 1000000L) throw new IllegalArgumentException("invalid live tick count");
+            if (!SyncRules.isValidTickCount(ticks)) throw new IllegalArgumentException("invalid live tick count");
             long acquired = requireIntegral(run, "acquired_utc_us");
             if (acquired <= 0) throw new IllegalArgumentException("invalid live acquisition time");
         }

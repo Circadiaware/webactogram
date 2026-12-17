@@ -38,7 +38,7 @@ extension ObservationStore {
 
     func activeInviteHashes(nowUs: Int64) -> [String] {
         accessLock.lock(); defer { accessLock.unlock() }
-        (data.invites ?? []).filter { !$0.used && $0.expiresUtcUs >= nowUs }.map { $0.codeHash }
+        return (data.invites ?? []).filter { !$0.used && $0.expiresUtcUs >= nowUs }.map { $0.codeHash }
     }
 
     func consumeInvite(codeHash: String, nowUs: Int64) throws -> Bool {
@@ -69,9 +69,13 @@ extension ObservationStore {
     }
 
     func listPairs() -> [PairRecord] {
-        accessLock.lock(); defer { accessLock.unlock() } data.pairs ?? [] }
+        accessLock.lock(); defer { accessLock.unlock() }
+        return data.pairs ?? []
+    }
     func getPair(_ pairId: String) -> PairRecord? {
-        accessLock.lock(); defer { accessLock.unlock() } (data.pairs ?? []).first { $0.pairId == pairId } }
+        accessLock.lock(); defer { accessLock.unlock() }
+        return (data.pairs ?? []).first { $0.pairId == pairId }
+    }
 
     func updatePairSync(pairId: String, status: String, imported: Int, exported: Int, atUs: Int64) throws {
         accessLock.lock(); defer { accessLock.unlock() }
@@ -131,7 +135,7 @@ extension ObservationStore {
     private func integerValue(_ value: Any?) -> Int64? {
         guard let value = value, !(value is NSNull), !(value is Bool), let number = value as? NSNumber else { return nil }
         let d = number.doubleValue
-        guard d.isFinite, d.rounded(.towardZero) == d, d >= Double(Int64.min), d <= Double(Int64.max) else { return nil }
+        guard d.isFinite, d.rounded(.towardZero) == d, d >= -9223372036854775808.0, d < 9223372036854775808.0 else { return nil }
         return Int64(d)
     }
 
@@ -169,13 +173,6 @@ extension ObservationStore {
         }
     }
 
-    private func ensureSyncedSource(_ sourceId: String, evidenceKind: String, family: String) {
-        guard !data.sources.contains(where: { $0.sourceId == sourceId }) else { return }
-        data.sources.append(Source(sourceId: sourceId, label: sourceId + " (synced)", family: family, evidenceKind: evidenceKind,
-            capabilityNote: "Synced timestamp-only records from a paired device; per-device provenance and overlapping coverage remain inspectable and same-bin events are not labeled simultaneous. No content fields are present.",
-            consent: "synced", status: "synced", errorCode: nil, lastQueriedMs: nil, lastInserted: 0, lastDuplicates: 0, coverageStartMs: nil, coverageEndMs: nil))
-    }
-
     func importSyncPayload(_ payload: [String: Any], expectedPeerDeviceId: String) throws -> [String: Any] {
         accessLock.lock(); defer { accessLock.unlock() }
         try validateSyncPayload(payload, expectedPeerDeviceId: expectedPeerDeviceId)
@@ -188,7 +185,6 @@ extension ObservationStore {
             for item in observations {
                 let sourceId = item["source_id"] as! String
                 let kind = item["evidence_kind"] as! String
-                ensureSyncedSource(sourceId, evidenceKind: kind, family: "synced_remote")
                 let tsMs = integerValue(item["timestamp_utc_us"])! / 1000
                 let acquiredMs = integerValue(item["acquired_utc_us"])! / 1000
                 let offset = integerValue(item["observed_offset_minutes"]).map { Int($0) }
@@ -204,7 +200,6 @@ extension ObservationStore {
             for run in liveRuns {
                 let sourceId = run["source_id"] as! String
                 let state = run["state"] as! String
-                ensureSyncedSource(sourceId, evidenceKind: state == "direct_input" ? "direct_input" : "indirect_history", family: "synced_live")
                 let record = LiveRunRecord(deviceId: run["device_id"] as! String, sourceId: sourceId, state: state,
                     cadenceSeconds: integerValue(run["cadence_seconds"])!, windowSeconds: integerValue(run["window_seconds"])!,
                     observedOffsetMinutes: integerValue(run["observed_offset_minutes"]), startUtcUs: integerValue(run["start_utc_us"])!,
@@ -228,11 +223,14 @@ extension ObservationStore {
         var ids: [String] = [data.deviceId]
         for pair in listPairs() where !ids.contains(pair.peerDeviceId) { ids.append(pair.peerDeviceId) }
         for o in data.observations where !ids.contains(o.deviceId) { ids.append(o.deviceId) }
+        for r in (data.liveRuns ?? []) where !ids.contains(r.deviceId) { ids.append(r.deviceId) }
         return ids.map { id in
             let rows = data.observations.filter { $0.deviceId == id }
+            let liveTicks = (data.liveRuns ?? []).filter { $0.deviceId == id }.map { $0.tickCount }.reduce(0, +)
             return ["device_id": id, "local": id == data.deviceId, "observation_count": rows.count,
-                    "first_timestamp_utc_ms": rows.map { $0.timestampUtcMs }.min() ?? NSNull(),
-                    "last_timestamp_utc_ms": rows.map { $0.timestampUtcMs }.max() ?? NSNull()]
+                    "live_tick_count": liveTicks,
+                    "first_timestamp_utc_ms": orNull(rows.map { $0.timestampUtcMs }.min()),
+                    "last_timestamp_utc_ms": orNull(rows.map { $0.timestampUtcMs }.max())]
         }
     }
 }
@@ -243,6 +241,7 @@ final class MobileLanService {
     private let queue = DispatchQueue(label: "org.webactogram.lan", qos: .userInitiated)
     private let lock = NSRecursiveLock()
     private let connectionQueue = DispatchQueue(label: "org.webactogram.lan.connections", attributes: .concurrent)
+    private let connectionSlots = DispatchSemaphore(value: 16)
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
     private var expiryGeneration = 0
     private var listener: NWListener?
@@ -343,7 +342,11 @@ final class MobileLanService {
         let created = try NWListener(using: parameters, on: .any)
         let ready = DispatchSemaphore(value: 0)
         created.stateUpdateHandler = { state in if case .ready = state { ready.signal() } }
-        created.newConnectionHandler = { [weak self] connection in DispatchQueue.global(qos: .userInitiated).async { self?.handleConnection(connection) } }
+        created.newConnectionHandler = { [weak self] connection in
+            guard let self = self else { connection.cancel(); return }
+            if self.connectionSlots.wait(timeout: .now()) == .timedOut { connection.cancel(); return }
+            DispatchQueue.global(qos: .userInitiated).async { self.handleConnection(connection) }
+        }
         created.start(queue: queue)
         _ = ready.wait(timeout: .now() + 5)
         guard let boundPort = created.port?.rawValue, boundPort > 0 else { created.cancel(); throw NSError(domain: "WebActogram", code: 33, userInfo: [NSLocalizedDescriptionKey: "LAN listener could not bind"]) }
@@ -409,7 +412,7 @@ final class MobileLanService {
         if value is Bool { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
         guard let number = value as? NSNumber else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
         let d = number.doubleValue
-        guard d.isFinite, d.rounded(.towardZero) == d, d >= 0, d <= Double(Int.max) else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
+        guard d.isFinite, d.rounded(.towardZero) == d, d >= 0, d < 9223372036854775808.0 else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
         return Int(d)
     }
 
@@ -503,7 +506,7 @@ final class MobileLanService {
         let key = ObjectIdentifier(connection)
         lock.lock(); activeConnections[key] = connection; lock.unlock()
         connection.start(queue: connectionQueue)
-        defer { lock.lock(); activeConnections.removeValue(forKey: key); lock.unlock(); connection.cancel() }
+        defer { lock.lock(); activeConnections.removeValue(forKey: key); lock.unlock(); connection.cancel(); connectionSlots.signal() }
         do {
             guard listenerIsActive() else { return }
             let head = try receiveExact(8, connection: connection, timeout: 15)

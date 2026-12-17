@@ -216,11 +216,18 @@ final class ObservationStore {
         ]
     }
 
+    func uiSourceKey(deviceId: String, sourceId: String) -> String {
+        accessLock.lock(); defer { accessLock.unlock() }
+        return deviceId == data.deviceId ? sourceId : "synced:\(sourceId)@\(deviceId)"
+    }
+
     func stateJson(edition: String) -> String {
         accessLock.lock(); defer { accessLock.unlock() }
         var sourcesOut: [[String: Any]] = []
-        for source in data.sources {
-            let matching = data.observations.filter { $0.sourceId == source.sourceId }
+        var remoteGroups: [String: (deviceId: String, sourceId: String)] = [:]
+        let localDevice = data.deviceId
+        for source in data.sources where source.consent != "synced" {
+            let matching = data.observations.filter { $0.deviceId == localDevice && $0.sourceId == source.sourceId }
             let first = matching.map { $0.timestampUtcMs }.min()
             let last = matching.map { $0.timestampUtcMs }.max()
             sourcesOut.append([
@@ -235,6 +242,42 @@ final class ObservationStore {
                 "last_queried_utc_ms": orNull(source.lastQueriedMs),
                 "coverage_start_utc_ms": orNull(source.coverageStartMs),
                 "coverage_end_utc_ms": orNull(source.coverageEndMs),
+                "observation_count": matching.count,
+                "first_timestamp_utc_ms": orNull(first),
+                "last_timestamp_utc_ms": orNull(last)
+            ])
+        }
+        for o in data.observations where o.deviceId != localDevice {
+            let key = uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId)
+            if remoteGroups[key] == nil { remoteGroups[key] = (o.deviceId, o.sourceId) }
+        }
+        for r in (data.liveRuns ?? []) where r.deviceId != localDevice {
+            let key = uiSourceKey(deviceId: r.deviceId, sourceId: r.sourceId)
+            if remoteGroups[key] == nil { remoteGroups[key] = (r.deviceId, r.sourceId) }
+        }
+        for key in remoteGroups.keys.sorted() {
+            guard let group = remoteGroups[key] else { continue }
+            let matching = data.observations.filter { $0.deviceId == group.deviceId && $0.sourceId == group.sourceId }
+            var kind = "indirect_history"
+            if let firstObs = matching.first {
+                kind = firstObs.evidenceKind
+            } else if let run = (data.liveRuns ?? []).first(where: { $0.deviceId == group.deviceId && $0.sourceId == group.sourceId }) {
+                kind = run.state == "direct_input" ? "direct_input" : "indirect_history"
+            }
+            let first = matching.map { $0.timestampUtcMs }.min()
+            let last = matching.map { $0.timestampUtcMs }.max()
+            sourcesOut.append([
+                "source_id": key,
+                "label": "\(group.sourceId) (synced \(group.deviceId))",
+                "family": matching.isEmpty ? "synced_live" : "synced_remote",
+                "evidence_kind": kind,
+                "capability_note": "Synced timestamp-only observations from paired device \(group.deviceId); per-device provenance and overlapping coverage remain inspectable and same-bin events are not labeled simultaneous. No content fields are present.",
+                "consent": "synced",
+                "status": "synced",
+                "error_code": NSNull(),
+                "last_queried_utc_ms": NSNull(),
+                "coverage_start_utc_ms": NSNull(),
+                "coverage_end_utc_ms": NSNull(),
                 "observation_count": matching.count,
                 "first_timestamp_utc_ms": orNull(first),
                 "last_timestamp_utc_ms": orNull(last)
@@ -280,7 +323,8 @@ final class ObservationStore {
             .map { o in
                 [
                     "device_id": o.deviceId,
-                    "source_id": o.sourceId,
+                    "source_id": uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId),
+                    "origin_source_id": o.sourceId,
                     "evidence_kind": o.evidenceKind,
                     "timestamp_utc_ms": o.timestampUtcMs,
                     "timestamp_utc_us": o.effectiveTimestampUtcUs,
