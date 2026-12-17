@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebActogram - Digital actogram</title>
+<link rel="stylesheet" href="/r1a.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="personal-build">
+<div class="instrument">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 38 38" aria-hidden="true"><rect width="38" height="38" rx="10" fill="#13201D"/><g transform="translate(7 7)"><rect x="0" y="0" width="5" height="5" rx="1" fill="#13857B"/><rect x="7" y="0" width="5" height="5" rx="1" fill="#13857B"/><rect x="14" y="0" width="5" height="5" rx="1" fill="#E8E3D6" opacity=".35"/><rect x="0" y="7" width="5" height="5" rx="1" fill="#13857B"/><rect x="7" y="7" width="5" height="5" rx="1" fill="#CE522B"/><rect x="14" y="7" width="5" height="5" rx="1" fill="#CE522B"/><rect x="0" y="14" width="5" height="5" rx="1" fill="#E8E3D6" opacity="0"/><rect x="7" y="14" width="5" height="5" rx="1" fill="#CE522B"/><rect x="14" y="14" width="5" height="5" rx="1" fill="#E8E3D6" opacity=".35"/><rect x="21" y="7" width="3" height="5" rx="1" fill="#E8E3D6" opacity=".7"/></g></svg>
+      <div class="brand-text"><span class="brand-name">WebActogram</span><span class="brand-sub">Personal activity record &middot; digital actogram</span></div>
+    </div>
+    <div class="topbar-status" id="topbar-status" aria-live="polite"></div>
+    <div class="topbar-actions">
+      <button type="button" class="btn ghost" id="btn-setup">First-use setup</button>
+      <button type="button" class="btn accent" id="btn-invite">Invite device</button>
+      <button type="button" class="btn primary" id="btn-refresh">Refresh</button>
+      <button type="button" class="btn ghost" id="btn-export">Export</button>
+    </div>
+  </header>
+
+  <div class="review-banner" id="onboarding-banner"></div>
+
+  <main>
+    <section class="atlas" aria-labelledby="atlas-title">
+      <div class="atlas-head">
+        <div>
+          <p class="eyebrow" id="atlas-eyebrow">Rhythm record &middot; local timestamp evidence &middot; display clock</p>
+          <h1 class="atlas-title" id="atlas-title">Activity across <em>your days</em></h1>
+          <p class="atlas-sub" id="atlas-subtitle"></p>
+        </div>
+        <div class="atlas-readout" id="atlas-summary"></div>
+      </div>
+
+      <div class="toolbar" role="group" aria-label="Actogram view controls">
+        <div class="tool-group"><span class="tool-label">Range</span>
+          <div class="seg" id="range-presets" role="group" aria-label="Date range presets">
+            <button type="button" data-preset="14d" aria-pressed="false">14 days</button>
+            <button type="button" data-preset="28d" aria-pressed="true">28 days</button>
+            <button type="button" data-preset="all" aria-pressed="false">All history</button>
+          </div>
+          <div class="date-fields"><label class="sr-only" for="range-start">Range start date</label><input class="date-input" id="range-start" type="date" value=""><span>to</span><label class="sr-only" for="range-end">Range end date</label><input class="date-input" id="range-end" type="date" value=""></div>
+        </div>
+        <div class="tool-group"><span class="tool-label">Display bin</span>
+          <div class="seg" id="bin-controls" role="group" aria-label="Display bin size">
+            <button type="button" data-bin="15" aria-pressed="false">15 min</button>
+            <button type="button" data-bin="30" aria-pressed="true">30 min</button>
+            <button type="button" data-bin="60" aria-pressed="false">60 min</button>
+          </div>
+        </div>
+        <div class="tool-group"><span class="tool-label">Plot</span>
+          <div class="seg" id="plot-mode" role="group" aria-label="Plot mode">
+            <button type="button" data-mode="24" aria-pressed="true">24 h</button>
+            <button type="button" data-mode="48" aria-pressed="false">48 h double</button>
+          </div>
+        </div>
+        <div class="tool-group"><span class="tool-label">Sources</span><div class="seg" id="source-filter" role="group" aria-label="Sources in view"></div></div>
+      </div>
+
+      <div class="legend" id="legend" aria-label="Legend"></div>
+
+      <div class="plot-shell">
+        <div class="plot-head"><div class="plot-caption" id="plot-caption"></div><div id="plot-extra" aria-live="polite"></div></div>
+        <div class="grid-scroll" id="grid-scroll">
+          <div class="actogram-inner" id="inner">
+            <div class="ruler-row"><div></div><div class="ruler" id="ruler" aria-hidden="true"></div></div>
+            <div id="rows" role="group" aria-label="Actogram cells by day. Use arrow keys to move and Enter or Space to inspect a bin."></div>
+          </div>
+        </div>
+        <p class="plot-foot" id="plot-foot"><strong>Read the lanes:</strong> each cell is one display bin on the selected display clock. Browser history timestamps are shown as <strong>indirect history</strong> (ring); bins without evidence are <strong>unavailable</strong> (hatched), never monitored quiet and never zero. Occupied bins are not continuous active minutes or proof of human attention. Missing periods are not filled or interpolated.</p>
+      </div>
+    </section>
+
+    <section class="ledge" aria-label="Inspect and sources">
+      <article class="panel" id="inspector" aria-live="polite"></article>
+      <article class="panel" id="link-panel"></article>
+    </section>
+
+    <section class="panel tape-panel" id="tape-panel" aria-label="Source coverage and timestamp fields"></section>
+  </main>
+
+  <footer class="instrument-foot">
+    <div><strong>WebActogram digital actogram &middot; personal build.</strong> Timestamp-only local evidence; not a medical device and not a validated sleep assessment. No content is collected.</div>
+    <div class="foot-tags"><span class="chip ghost">Loopback only</span><span class="chip ghost">Offline store</span><span class="chip ghost">No synthetic controls</span></div>
+  </footer>
+</div>
+
+<dialog class="modal" id="setup-dialog" aria-label="First-use setup"></dialog>
+<dialog class="modal" id="invite-dialog" aria-label="Pairing status"></dialog>
+<dialog class="modal" id="export-dialog" aria-label="Export from this device"></dialog>
+<div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
+<script src="/app.js"></script>
+</body>
+</html>

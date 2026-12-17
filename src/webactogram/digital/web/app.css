@@ -1,0 +1,91 @@
+/* Additions for the production data path; palette and base instrument styles come unchanged from the archived R1a design CSS. */
+.lane.st-input{background:linear-gradient(180deg,var(--role-color,var(--teal-bright)),var(--role-color,var(--teal-deep)))}
+.lane.st-input::after{content:"";position:absolute;left:50%;top:50%;width:34%;max-width:8px;height:1.5px;border-radius:2px;background:rgba(255,255,255,.94);transform:translate(-50%,-50%)}
+.tape-track.polls-60{--polls:60}
+.poll.gap{background:repeating-linear-gradient(45deg,rgba(19,32,29,.09) 0 2px,transparent 2px 5px)}
+.live-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
+.live-controls select{padding:4px 6px;font-size:10px}
+.pair-input{display:block;width:100%;margin:3px 0 9px}
+.qr-box svg{display:block;width:100%;height:100%}
+.pair-note{margin-bottom:8px}
+.pair-devices-title{margin-top:14px}
+.live-state-chip{font-family:var(--mono);font-size:9.5px;border:1px solid var(--rule);border-radius:6px;padding:2px 6px;background:rgba(255,253,247,.65)}
+.actogram-inner.cols-24{--cols:24}
+.actogram-inner.cols-48{--cols:48}
+.actogram-inner.cols-96{--cols:96}
+.actogram-inner.cols-192{--cols:192}
+.lane-role-0{--role-color:var(--teal)}
+.lane-role-1{--role-color:var(--coral)}
+.lane-role-2{--role-color:var(--ochre)}
+.lane-role-3{--role-color:var(--slate)}
+.lane-role-4{--role-color:#6D5A8E}
+.lane-role-5{--role-color:#2F6C8E}
+.lane.st-proxy.lane-role-0::after,.lane.st-proxy.lane-role-1::after,.lane.st-proxy.lane-role-2::after,.lane.st-proxy.lane-role-3::after,.lane.st-proxy.lane-role-4::after,.lane.st-proxy.lane-role-5::after{border-color:var(--role-color)}
+.lane.st-proxy.lane-role-0{background:rgba(217,235,229,.55)}
+.lane.st-proxy.lane-role-1{background:rgba(247,222,211,.6)}
+.lane.st-proxy.lane-role-2{background:rgba(243,231,205,.65)}
+.lane.st-proxy.lane-role-3{background:rgba(222,226,226,.6)}
+.lane.st-proxy.lane-role-4{background:rgba(229,223,238,.6)}
+.lane.st-proxy.lane-role-5{background:rgba(216,232,240,.6)}
+.swatch-role-0{background:var(--teal)}
+.swatch-role-1{background:var(--coral)}
+.swatch-role-2{background:var(--ochre)}
+.swatch-role-3{background:var(--slate)}
+.swatch-role-4{background:#6D5A8E}
+.swatch-role-5{background:#2F6C8E}
+.source-capability{font-size:11.5px;color:var(--muted);line-height:1.45;margin-top:3px}
+.source-consent{font-family:var(--mono);font-size:9.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.source-consent.enabled{color:var(--teal-deep)}
+.source-consent.paused{color:#6F4C0B}
+.setup-capability{border:1px solid var(--rule);border-radius:11px;padding:11px 13px;background:rgba(255,253,247,.62);margin-bottom:9px}
+.setup-capability h4{margin:0 0 4px;font-size:13px}
+.setup-capability p{margin:0;font-size:12px;color:var(--muted);line-height:1.5}
+.setup-source-list{display:flex;flex-direction:column;gap:7px;margin:10px 0 12px}
+.setup-source-row{display:flex;align-items:flex-start;gap:9px;border:1px solid var(--rule);border-radius:10px;padding:9px 10px;background:rgba(255,253,247,.62)}
+.setup-source-row input{margin-top:3px}
+.setup-source-row strong{font-size:13px;display:block}
+.setup-refusal{border:1px dashed #D6BC88;background:rgba(243,231,205,.7);color:#5D420D;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.5;margin:8px 0 12px}
+.export-fields{display:flex;gap:5px;flex-wrap:wrap;margin:9px 0 12px}
+.export-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.toast-region{position:fixed;left:auto;right:16px;bottom:16px;transform:none;z-index:100;display:block;pointer-events:none;width:auto;max-width:min(420px,calc(100vw - 32px))}
+.toast{pointer-events:auto;display:flex;align-items:flex-start;gap:9px;background:var(--ink);color:#F7F3E8;border-radius:10px;padding:9px 10px 9px 12px;font-size:12.5px;line-height:1.45;box-shadow:0 12px 30px -14px rgba(0,0,0,.5);max-width:100%;animation:none}
+.toast-close{appearance:none;border:0;background:transparent;color:#F7F3E8;font-size:16px;line-height:1;padding:0 2px;margin-left:auto;flex:none;cursor:pointer}
+@media (max-width:700px){
+  .toast-region{right:10px;left:10px;bottom:10px;transform:none;width:auto;max-width:none}
+  .toast{font-size:11.5px;padding:7px 8px 7px 10px}
+}
+.bin-times{font-family:var(--mono);font-size:10.5px;color:var(--ink-2);margin-top:4px;line-height:1.5;word-break:break-word}
+.tape-summary-row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;font-size:12.5px;padding:8px 0;border-top:1px solid rgba(207,200,184,.65)}
+.tape-summary-row:first-of-type{border-top:0}
+.tape-summary-row .meta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+
+/* Compact mobile instrument: keeps the R1a palette, type and controls but places the derived graph above the fold. */
+@media (max-width:700px){
+  .legend-item{white-space:normal}
+  .legend-item .chip{white-space:normal;line-height:1.35;max-width:100%}
+  #legend{gap:6px 11px;padding:2px 0 8px}
+  .topbar{padding:10px 0 8px;gap:9px}
+  .brand-mark{width:32px;height:32px}
+  .brand-name{font-size:20px}
+  .brand-sub{display:none}
+  .atlas{margin-top:12px}
+  .atlas-head{gap:8px;margin-bottom:8px}
+  .atlas-title{font-size:30px}
+  .atlas-sub{font-size:12px;line-height:1.4;margin-top:4px}
+  .atlas-readout{gap:2px}
+  .atlas-readout .readout-sub{font-size:10.5px}
+  .review-banner{padding:8px 10px;margin-top:10px;font-size:11.5px;gap:8px}
+  .review-banner strong{margin-right:4px}
+  .toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 8px;padding:6px 0 7px}
+  .tool-group{flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+  .tool-group:first-child{grid-column:1 / -1;flex-direction:row;align-items:center;flex-wrap:wrap;gap:5px 6px}
+  .tool-group:last-child{grid-column:1 / -1}
+  .tool-label{font-size:8.5px}
+  .seg button{padding:4px 7px;font-size:9.5px}
+  .date-input{width:104px;padding:4px 5px;font-size:9.5px}
+  .plot-shell{padding:9px 9px 8px;border-radius:12px}
+  .plot-head{margin-bottom:5px}
+  .plot-caption{font-size:9px;gap:4px}
+  .plot-foot{font-size:10.5px;line-height:1.4;margin-top:6px}
+  .instrument-foot{margin-top:14px}
+}
