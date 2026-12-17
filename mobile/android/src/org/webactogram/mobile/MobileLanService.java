@@ -581,6 +581,7 @@ public final class MobileLanService {
             int importedCount = 0, exportedCount = 0;
             int obsIns = 0, obsDup = 0, liveIns = 0, liveDup = 0, liveExt = 0;
             String finalStatus = "ok";
+            String failureDetail = "";
             while (true) {
                 JSONObject localPage;
                 JSONObject reply;
@@ -603,6 +604,7 @@ public final class MobileLanService {
                     break;
                 } catch (Exception exc) {
                     finalStatus = "offline";
+                    failureDetail = describeSyncFailure(exc);
                     break;
                 }
                 JSONObject remotePayload = reply == null ? null : reply.optJSONObject("payload");
@@ -661,6 +663,7 @@ public final class MobileLanService {
             details.put("live_runs_inserted", liveIns);
             details.put("live_runs_duplicates", liveDup);
             details.put("live_runs_extended", liveExt);
+            if (!failureDetail.isEmpty()) details.put("failure", failureDetail);
             result.put("details", details);
             results.put(result);
         }
@@ -669,6 +672,36 @@ public final class MobileLanService {
         out.put("pairs", publicPairs());
         out.put("paired_devices", store.deviceSummaries());
         return out;
+    }
+
+    /**
+     * Maps sync transport/response exceptions to a small privacy-safe diagnostic code for the local UI
+     * and runtime harness. Messages, tokens, addresses, payload fields and stack traces are never returned.
+     */
+    private static String describeSyncFailure(Throwable exc) {
+        if (exc == null) return "unknown";
+        if (exc instanceof java.net.SocketTimeoutException) return "timeout";
+        if (exc instanceof java.net.ConnectException) return "connect_failed";
+        if (exc instanceof java.net.SocketException) return "socket_error";
+        if (exc instanceof java.io.EOFException) return "unexpected_close";
+        if (exc instanceof java.io.IOException) {
+            String message = exc.getMessage();
+            if ("unexpected connection close".equals(message)) return "unexpected_close";
+            if ("frame too large".equals(message)) return "frame_too_large";
+            return "io_error";
+        }
+        if (exc instanceof org.json.JSONException) return "invalid_json";
+        if (exc instanceof LanCrypto.CryptoError) {
+            String message = exc.getMessage();
+            if ("truncated frame".equals(message)) return "truncated_frame";
+            if ("invalid frame length".equals(message)) return "invalid_frame_length";
+            if ("frame authentication failed".equals(message)) return "frame_auth_failed";
+            return "crypto_error";
+        }
+        if (exc instanceof LanAuthException) return "response_encoding";
+        if (exc instanceof IllegalArgumentException) return "invalid_sync_value";
+        String simple = exc.getClass().getSimpleName().toLowerCase(Locale.US).replaceAll("[^a-z0-9_]", "");
+        return simple.isEmpty() ? "exception" : "exception_" + simple;
     }
 
     public JSONObject syncNow(String pairId) throws Exception {

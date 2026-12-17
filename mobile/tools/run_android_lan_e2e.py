@@ -73,25 +73,45 @@ class CDP:
         adb("forward", "--remove", "tcp:9222", check_rc=False)
         adb("forward", "tcp:9222", "localabstract:webview_devtools_remote_" + pid)
         self.ws = None
-        ws_url = None
+        self.ws_url = None
         for _ in range(90):
-            try:
-                data = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read().decode())
-                for page in data:
-                    if page.get("type") == "page":
-                        ws_url = page["webSocketDebuggerUrl"]
-                        break
-                if ws_url:
-                    break
-            except Exception:
-                pass
+            if self._pick_target():
+                break
             time.sleep(0.4)
-        if not ws_url:
+        if not self.ws_url:
             raise RuntimeError("no WebView devtools target")
-        self.ws = websocket.create_connection(ws_url, timeout=15, suppress_origin=True)
+        self._connect()
         self.seq = 0
 
+    def _pick_target(self) -> bool:
+        try:
+            data = json.loads(urllib.request.urlopen("http://127.0.0.1:9222/json", timeout=2).read().decode())
+            pages = [page for page in data if page.get("type") == "page"]
+            preferred = [page for page in pages if "index.html" in str(page.get("url", ""))]
+            candidates = preferred or pages
+            if candidates:
+                self.ws_url = candidates[0]["webSocketDebuggerUrl"]
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _connect(self):
+        if self.ws is not None:
+            try:
+                self.ws.close()
+            except Exception:
+                pass
+        if not self.ws_url or not self._pick_target():
+            raise RuntimeError("no WebView devtools target")
+        self.ws = websocket.create_connection(self.ws_url, timeout=20, suppress_origin=True)
+
+    def _ensure_connected(self):
+        if self.ws is None or not getattr(self.ws, "connected", False):
+            self._connect()
+
     def send(self, method: str, params=None):
+        self._ensure_connected()
         self.seq += 1
         self.ws.send(json.dumps({"id": self.seq, "method": method, "params": params or {}}))
         while True:
@@ -107,16 +127,23 @@ class CDP:
             raise RuntimeError(str(result["exceptionDetails"]))
         return result.get("result", {}).get("value")
 
-    def wait_js(self, expr: str, timeout: float = 20.0):
+    def wait_js(self, expr: str, timeout: float = 45.0):
         deadline = time.time() + timeout
         last = None
         while time.time() < deadline:
             try:
+                self._ensure_connected()
                 value = self.evaluate(expr)
                 if value:
                     return value
             except Exception as exc:
                 last = exc
+                try:
+                    if self.ws is not None:
+                        self.ws.close()
+                except Exception:
+                    pass
+                self.ws = None
             time.sleep(0.25)
         raise TimeoutError("%s (%s)" % (expr, last))
 
@@ -197,6 +224,13 @@ try:
     cdp.wait_js("document.getElementById('pairing-dialog').open && document.getElementById('pairing-dialog').innerText.includes('Local-network sharing is off')")
     check(cdp.evaluate("document.querySelector('#pairing-dialog #lan-enable') !== null"), "pairing dialog shows explicit LAN sharing opt-in control")
     hosts_js = cdp.evaluate("Array.from(document.querySelectorAll('#pairing-dialog #lan-host option')).map(function(o){return o.value;})")
+    host_deadline = time.time() + 60
+    while not (isinstance(hosts_js, list) and "10.0.2.15" in hosts_js) and time.time() < host_deadline:
+        cdp.evaluate("var b=document.getElementById('btn-refresh'); if (b && !b.disabled) b.click();")
+        time.sleep(0.6)
+        cdp.evaluate("var p=document.getElementById('btn-pairing'); if (p) p.click();")
+        time.sleep(0.4)
+        hosts_js = cdp.evaluate("Array.from(document.querySelectorAll('#pairing-dialog #lan-host option')).map(function(o){return o.value;})")
     check(isinstance(hosts_js, list) and "10.0.2.15" in hosts_js, "Android discovers private emulator LAN interface")
     cdp.evaluate("var s=document.getElementById('lan-host'); s.value='10.0.2.15'; document.getElementById('lan-enable').click()")
     cdp.wait_js("document.getElementById('pairing-dialog').innerText.includes('Local-network sharing active')", timeout=20)
@@ -216,11 +250,13 @@ try:
     check("manual url" in invite_text and "short code" in invite_text and "camera scanner" in invite_text, "Android invite dialog shows URL, one-time code and no-camera-scanner limit")
     check(qr_html.startswith("<svg") and "<script" not in qr_html.lower() and "href=" not in qr_html.lower() and "https://" not in qr_html.lower(), "Android local invite QR SVG is inert and displayed")
 
-    # Join desktop invite through the real UI event handler; native bridge performs encrypted pairing and full sync.
+    # Join desktop invite through the real UI event handler; capture only privacy-safe native sync result codes on failure.
+    cdp.evaluate("(function(){ if (!window.__waJoinSpyInstalled) { var orig = window.WebActogramNative.joinPairInvite; window.__waJoinResult = null; window.__waJoinError = null; window.WebActogramNative.joinPairInvite = function(){ var p = orig.apply(this, arguments); p.then(function(r){ try { window.__waJoinResult = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { window.__waJoinResult = r; } }).catch(function(e){ window.__waJoinError = String(e && e.message || e); }); return p; }; window.__waJoinSpyInstalled = true; } })()")
     cdp.evaluate("document.getElementById('pair-url').value = " + json.dumps(invite_url) + "; document.getElementById('pair-code').value = " + json.dumps(invite_code) + "; document.getElementById('pair-join').click()")
     deadline = time.time() + 25
     state = None
     last_toast = ""
+    join_detail = None
     while time.time() < deadline:
         try:
             toast_now = cdp.evaluate("document.getElementById('toast-region').innerText")
@@ -233,7 +269,12 @@ try:
                 state = candidate
                 break
             if pairs:
-                raise AssertionError("pair present but sync not ok: " + json.dumps(pairs)[:600])
+                for _ in range(20):
+                    join_detail = cdp.evaluate("window.__waJoinResult || window.__waJoinError || null")
+                    if join_detail is not None:
+                        break
+                    time.sleep(0.1)
+                raise AssertionError("pair present but sync not ok: " + json.dumps(pairs)[:600] + " join_result=" + json.dumps(join_detail)[:1000] + " toast=" + last_toast[:300])
         except AssertionError:
             raise
         except Exception:
