@@ -22,11 +22,12 @@ struct LiveRunRecord: Codable {
 }
 
 extension ObservationStore {
-    var localDeviceId: String { data.deviceId }
-    func isAttestedForLan() -> Bool { data.attestationVersion == ObservationStore.attestationVersion }
+    var localDeviceId: String { accessLock.lock(); defer { accessLock.unlock() }; return data.deviceId }
+    func isAttestedForLan() -> Bool { accessLock.lock(); defer { accessLock.unlock() }; return data.attestationVersion == ObservationStore.attestationVersion }
     func nowUs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1_000_000.0) }
 
     func addInvite(codeHash: String, expiresUtcUs: Int64, createdUtcUs: Int64) throws {
+        accessLock.lock(); defer { accessLock.unlock() }
         let previous = data
         var list = data.invites ?? []
         list.removeAll { $0.expiresUtcUs < createdUtcUs - 86_400_000_000 }
@@ -36,10 +37,12 @@ extension ObservationStore {
     }
 
     func activeInviteHashes(nowUs: Int64) -> [String] {
+        accessLock.lock(); defer { accessLock.unlock() }
         (data.invites ?? []).filter { !$0.used && $0.expiresUtcUs >= nowUs }.map { $0.codeHash }
     }
 
     func consumeInvite(codeHash: String, nowUs: Int64) throws -> Bool {
+        accessLock.lock(); defer { accessLock.unlock() }
         let previous = data
         var list = data.invites ?? []
         guard let index = list.firstIndex(where: { $0.codeHash == codeHash && !$0.used && $0.expiresUtcUs >= nowUs }) else { return false }
@@ -50,6 +53,7 @@ extension ObservationStore {
     }
 
     func addPair(_ pair: PairRecord) throws {
+        accessLock.lock(); defer { accessLock.unlock() }
         let previous = data
         var pairs = data.pairs ?? []
         if let index = pairs.firstIndex(where: { $0.pairId == pair.pairId }) {
@@ -64,10 +68,13 @@ extension ObservationStore {
         do { try save() } catch { data = previous; throw error }
     }
 
-    func listPairs() -> [PairRecord] { data.pairs ?? [] }
-    func getPair(_ pairId: String) -> PairRecord? { (data.pairs ?? []).first { $0.pairId == pairId } }
+    func listPairs() -> [PairRecord] {
+        accessLock.lock(); defer { accessLock.unlock() } data.pairs ?? [] }
+    func getPair(_ pairId: String) -> PairRecord? {
+        accessLock.lock(); defer { accessLock.unlock() } (data.pairs ?? []).first { $0.pairId == pairId } }
 
     func updatePairSync(pairId: String, status: String, imported: Int, exported: Int, atUs: Int64) throws {
+        accessLock.lock(); defer { accessLock.unlock() }
         let previous = data
         var pairs = data.pairs ?? []
         if let index = pairs.firstIndex(where: { $0.pairId == pairId }) {
@@ -81,6 +88,7 @@ extension ObservationStore {
     }
 
     func rememberRequest(pairId: String, requestId: String, nowUs: Int64) throws -> Bool {
+        accessLock.lock(); defer { accessLock.unlock() }
         let previous = data
         var list = (data.seenRequests ?? []).filter { $0.seenUtcUs >= nowUs - 7_200_000_000 }
         if list.contains(where: { $0.pairId == pairId && $0.requestId == requestId }) { data.seenRequests = list; return false }
@@ -91,19 +99,23 @@ extension ObservationStore {
     }
 
     func localSyncTotals() -> [String: Int] {
+        accessLock.lock(); defer { accessLock.unlock() }
         let obs = data.observations.filter { $0.deviceId == data.deviceId }.count
         let live = (data.liveRuns ?? []).filter { $0.deviceId == data.deviceId }.count
         return ["observations": obs, "live_runs": live]
     }
 
     func localSyncPage(obsOffset: Int, liveOffset: Int) -> [String: Any] {
-        let localObs = data.observations.filter { $0.deviceId == data.deviceId }.sorted { $0.timestampUtcMs < $1.timestampUtcMs }
-        let pageObs = obsOffset < localObs.count ? Array(localObs[obsOffset..<min(localObs.count, obsOffset + 1500)]) : []
+        accessLock.lock(); defer { accessLock.unlock() }
+        let localObs = data.observations.filter { $0.deviceId == data.deviceId }.sorted { $0.effectiveTimestampUtcUs < $1.effectiveTimestampUtcUs }
+        let safeObsOffset = max(0, min(obsOffset, localObs.count))
+        let pageObs = Array(localObs[safeObsOffset..<min(localObs.count, safeObsOffset + 1500)])
         let localLive = (data.liveRuns ?? []).filter { $0.deviceId == data.deviceId }.sorted { $0.startUtcUs < $1.startUtcUs }
-        let pageLive = liveOffset < localLive.count ? Array(localLive[liveOffset..<min(localLive.count, liveOffset + 1000)]) : []
+        let safeLiveOffset = max(0, min(liveOffset, localLive.count))
+        let pageLive = Array(localLive[safeLiveOffset..<min(localLive.count, safeLiveOffset + 1000)])
         let observations: [[String: Any]] = pageObs.map { o in
             ["device_id": o.deviceId, "source_id": o.sourceId, "evidence_kind": o.evidenceKind,
-             "timestamp_utc_us": o.timestampUtcMs * 1000, "observed_offset_minutes": o.observedOffsetMinutes ?? NSNull(),
+             "timestamp_utc_us": o.effectiveTimestampUtcUs, "observed_offset_minutes": o.observedOffsetMinutes ?? NSNull(),
              "cadence_seconds": o.cadenceSeconds ?? NSNull(), "acquired_utc_us": o.acquiredUtcMs * 1000]
         }
         let liveRuns: [[String: Any]] = pageLive.map { r in
@@ -112,13 +124,21 @@ extension ObservationStore {
              "start_utc_us": r.startUtcUs, "tick_count": r.tickCount, "acquired_utc_us": r.acquiredUtcUs]
         }
         return ["device_id": data.deviceId, "observations": observations, "live_runs": liveRuns,
-                "page": ["obs_total": localObs.count, "live_total": localLive.count, "obs_offset": obsOffset, "live_offset": liveOffset,
+                "page": ["obs_total": localObs.count, "live_total": localLive.count, "obs_offset": safeObsOffset, "live_offset": safeLiveOffset,
                          "obs_limit": 1500, "live_limit": 1000]]
     }
 
     private func integerValue(_ value: Any?) -> Int64? {
         guard let value = value, !(value is NSNull), !(value is Bool), let number = value as? NSNumber else { return nil }
-        return number.int64Value
+        let d = number.doubleValue
+        guard d.isFinite, d.rounded(.towardZero) == d, d >= Double(Int64.min), d <= Double(Int64.max) else { return nil }
+        return Int64(d)
+    }
+
+    private func exactDictionaryArray(_ payload: [String: Any], _ key: String, errorCode: Int) throws -> [[String: Any]] {
+        guard let raw = payload[key] else { return [] }
+        guard !(raw is NSNull), let rows = raw as? [[String: Any]] else { throw NSError(domain: "WebActogram", code: errorCode, userInfo: [NSLocalizedDescriptionKey: "sync collections must be lists"]) }
+        return rows
     }
 
     private func validateSyncPayload(_ payload: [String: Any], expectedPeerDeviceId: String?) throws {
@@ -126,8 +146,8 @@ extension ObservationStore {
         guard Set(payload.keys).isSubset(of: allowedTop), let deviceId = payload["device_id"] as? String,
               deviceId.count <= 64, deviceId.hasPrefix("dev_") else { throw NSError(domain: "WebActogram", code: 20, userInfo: [NSLocalizedDescriptionKey: "sync payload contains non-allowlisted fields"]) }
         if let expectedPeerDeviceId = expectedPeerDeviceId, expectedPeerDeviceId != deviceId { throw NSError(domain: "WebActogram", code: 21, userInfo: [NSLocalizedDescriptionKey: "sync device does not match paired peer"]) }
-        let observations = payload["observations"] as? [[String: Any]] ?? []
-        let liveRuns = payload["live_runs"] as? [[String: Any]] ?? []
+        let observations = try exactDictionaryArray(payload, "observations", errorCode: 22)
+        let liveRuns = try exactDictionaryArray(payload, "live_runs", errorCode: 23)
         let now = nowUs()
         for item in observations {
             guard Set(item.keys) == Set(["device_id", "source_id", "evidence_kind", "timestamp_utc_us", "observed_offset_minutes", "cadence_seconds", "acquired_utc_us"]) else { throw NSError(domain: "WebActogram", code: 22, userInfo: [NSLocalizedDescriptionKey: "observation fields are not allowlisted"]) }
@@ -157,11 +177,12 @@ extension ObservationStore {
     }
 
     func importSyncPayload(_ payload: [String: Any], expectedPeerDeviceId: String) throws -> [String: Any] {
+        accessLock.lock(); defer { accessLock.unlock() }
         try validateSyncPayload(payload, expectedPeerDeviceId: expectedPeerDeviceId)
         let previous = data
         let deviceId = payload["device_id"] as! String
-        let observations = payload["observations"] as? [[String: Any]] ?? []
-        let liveRuns = payload["live_runs"] as? [[String: Any]] ?? []
+        let observations = try exactDictionaryArray(payload, "observations", errorCode: 22)
+        let liveRuns = try exactDictionaryArray(payload, "live_runs", errorCode: 23)
         var obsInserted = 0, obsDuplicates = 0, liveInserted = 0, liveDuplicates = 0, liveExtended = 0
         do {
             for item in observations {
@@ -172,10 +193,11 @@ extension ObservationStore {
                 let acquiredMs = integerValue(item["acquired_utc_us"])! / 1000
                 let offset = integerValue(item["observed_offset_minutes"]).map { Int($0) }
                 let cadence = integerValue(item["cadence_seconds"]).map { Int($0) }
-                if data.observations.contains(where: { $0.deviceId == deviceId && $0.sourceId == sourceId && $0.evidenceKind == kind && $0.timestampUtcMs == tsMs }) {
+                if data.observations.contains(where: { $0.deviceId == deviceId && $0.sourceId == sourceId && $0.evidenceKind == kind && $0.effectiveTimestampUtcUs == integerValue(item["timestamp_utc_us"]) }) {
                     obsDuplicates += 1
                 } else {
-                    data.observations.append(Observation(deviceId: deviceId, sourceId: sourceId, evidenceKind: kind, timestampUtcMs: tsMs, observedOffsetMinutes: offset, cadenceSeconds: cadence, acquiredUtcMs: acquiredMs))
+                    let tsUs = integerValue(item["timestamp_utc_us"])!
+                    data.observations.append(Observation(deviceId: deviceId, sourceId: sourceId, evidenceKind: kind, timestampUtcMs: tsMs, observedOffsetMinutes: offset, cadenceSeconds: cadence, acquiredUtcMs: acquiredMs, timestampUtcUs: tsUs))
                     obsInserted += 1
                 }
             }
@@ -202,6 +224,7 @@ extension ObservationStore {
     }
 
     func deviceSummaries() -> [[String: Any]] {
+        accessLock.lock(); defer { accessLock.unlock() }
         var ids: [String] = [data.deviceId]
         for pair in listPairs() where !ids.contains(pair.peerDeviceId) { ids.append(pair.peerDeviceId) }
         for o in data.observations where !ids.contains(o.deviceId) { ids.append(o.deviceId) }
@@ -219,6 +242,9 @@ final class MobileLanService {
     private let store: ObservationStore
     private let queue = DispatchQueue(label: "org.webactogram.lan", qos: .userInitiated)
     private let lock = NSRecursiveLock()
+    private let connectionQueue = DispatchQueue(label: "org.webactogram.lan.connections", attributes: .concurrent)
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private var expiryGeneration = 0
     private var listener: NWListener?
     private var listenerHost = ""
     private var listenerPort: UInt16 = 0
@@ -228,14 +254,28 @@ final class MobileLanService {
     private var listenerTtl = 1800
     private let security = "X25519 ephemeral handshake authenticated by invite verifier or pair token; ChaCha20 + HMAC-SHA256 encrypted frames; no plaintext LAN transport"
     init(store: ObservationStore) { self.store = store }
-    func shutdown() { lock.lock(); listener?.cancel(); listener = nil; listenerBaseUrl = nil; lock.unlock() }
+    private func cancelListenerLocked() {
+        expiryGeneration += 1
+        listener?.cancel(); listener = nil; listenerBaseUrl = nil; listenerExpiresUs = 0
+        for (_, connection) in activeConnections { connection.cancel() }
+        activeConnections.removeAll()
+    }
+    func shutdown() { lock.lock(); cancelListenerLocked(); lock.unlock() }
 
-    private func privateIPv4(_ host: String) -> Bool {
+    private func canonicalPrivateIpv4(_ host: String) -> String? {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return false }
-        let octets = parts.compactMap { Int($0) }
-        guard octets.count == 4, octets.allSatisfy({ $0 >= 0 && $0 <= 255 }) else { return false }
-        return octets[0] == 10 || (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 169 && octets[1] == 254)
+        guard parts.count == 4 else { return nil }
+        var octets: [Int] = []
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3 else { return nil }
+            if part.count > 1 && part.first == "0" { return nil }
+            for scalar in part.unicodeScalars { guard scalar.value >= 48 && scalar.value <= 57 else { return nil } }
+            guard let value = Int(part), value >= 0, value <= 255 else { return nil }
+            octets.append(value)
+        }
+        let isPrivate = octets[0] == 10 || (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 169 && octets[1] == 254)
+        guard isPrivate else { return nil }
+        return "\(octets[0]).\(octets[1]).\(octets[2]).\(octets[3])"
     }
 
     func discoverHosts() -> [String] {
@@ -250,7 +290,7 @@ final class MobileLanService {
                 var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                 if getnameinfo(address, socklen_t(address.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
                     let host = String(cString: hostname)
-                    if !host.hasPrefix("127.") && privateIPv4(host) && !hosts.contains(host) { hosts.append(host) }
+                    if let canonical = canonicalPrivateIpv4(host), !hosts.contains(canonical) { hosts.append(canonical) }
                 }
             }
             pointer = interface.ifa_next
@@ -265,14 +305,14 @@ final class MobileLanService {
         if rest.hasSuffix("/") { rest.removeLast() }
         guard !rest.contains("/"), !rest.contains("?"), !rest.contains("#"), !rest.contains("@") else { throw NSError(domain: "WebActogram", code: 30, userInfo: [NSLocalizedDescriptionKey: "local-network URL must be wa-lan://IP:PORT"]) }
         let parts = rest.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 2, privateIPv4(String(parts[0])), let port = Int(parts[1]), (1...65535).contains(port) else { throw NSError(domain: "WebActogram", code: 30, userInfo: [NSLocalizedDescriptionKey: "local-network URL must be wa-lan://IP:PORT"]) }
-        return "wa-lan://\(parts[0]):\(port)"
+        guard parts.count == 2, let canonicalHost = canonicalPrivateIpv4(String(parts[0])), let port = Int(parts[1]), (1...65535).contains(port) else { throw NSError(domain: "WebActogram", code: 30, userInfo: [NSLocalizedDescriptionKey: "local-network URL must be wa-lan://IP:PORT"]) }
+        return "wa-lan://\(canonicalHost):\(port)"
     }
 
     func status() -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
         let now = store.nowUs()
-        if listener != nil && now >= listenerExpiresUs { listener?.cancel(); listener = nil; listenerBaseUrl = nil }
+        if listener != nil && now >= listenerExpiresUs { cancelListenerLocked() }
         guard listener != nil, let baseUrl = listenerBaseUrl else {
             return ["active": false, "hosts": discoverHosts(), "loopback_only": true, "security": "LAN sharing off; no LAN listener is active", "scope": "no network listener; explicit opt-in required"]
         }
@@ -297,31 +337,39 @@ final class MobileLanService {
         guard hosts.contains(chosen) else { throw NSError(domain: "WebActogram", code: 33, userInfo: [NSLocalizedDescriptionKey: "requested host is not a discovered private local-network interface"]) }
         lock.lock(); defer { lock.unlock() }
         if listener != nil && store.nowUs() < listenerExpiresUs { return status() }
-        listener?.cancel()
+        cancelListenerLocked()
         let parameters = NWParameters.tcp
-        let portValue = UInt16(ProcessInfo.processInfo.environment["WA_LAN_PORT"] ?? "") ?? 0
-        if portValue > 0 { parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(chosen), port: NWEndpoint.Port(rawValue: portValue)!) }
-        let created = try NWListener(using: parameters, on: portValue > 0 ? NWEndpoint.Port(rawValue: portValue)! : .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(chosen), port: .any)
+        let created = try NWListener(using: parameters, on: .any)
         let ready = DispatchSemaphore(value: 0)
         created.stateUpdateHandler = { state in if case .ready = state { ready.signal() } }
-        created.newConnectionHandler = { [weak self] connection in self?.queue.async { self?.handleConnection(connection) } }
+        created.newConnectionHandler = { [weak self] connection in DispatchQueue.global(qos: .userInitiated).async { self?.handleConnection(connection) } }
         created.start(queue: queue)
         _ = ready.wait(timeout: .now() + 5)
         guard let boundPort = created.port?.rawValue, boundPort > 0 else { created.cancel(); throw NSError(domain: "WebActogram", code: 33, userInfo: [NSLocalizedDescriptionKey: "LAN listener could not bind"]) }
         let now = store.nowUs()
+        expiryGeneration += 1
+        let generation = expiryGeneration
         listener = created; listenerHost = chosen; listenerPort = boundPort; listenerBaseUrl = "wa-lan://\(chosen):\(boundPort)"
         listenerStartedUs = now; listenerExpiresUs = now + Int64(ttl) * 1_000_000; listenerTtl = ttl
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Double(ttl)) { [weak self] in
+            guard let self = self else { return }
+            self.lock.lock()
+            let expired = self.expiryGeneration == generation && self.listener != nil && self.store.nowUs() >= self.listenerExpiresUs
+            if expired { self.cancelListenerLocked() }
+            self.lock.unlock()
+        }
         return status()
     }
 
     func disableLanShare() -> [String: Any] {
-        lock.lock(); listener?.cancel(); listener = nil; listenerBaseUrl = nil; lock.unlock()
+        lock.lock(); cancelListenerLocked(); lock.unlock()
         return status()
     }
 
     private func activeBaseUrl() -> String? {
         lock.lock(); defer { lock.unlock() }
-        if listener != nil && store.nowUs() >= listenerExpiresUs { listener?.cancel(); listener = nil; listenerBaseUrl = nil }
+        if listener != nil && store.nowUs() >= listenerExpiresUs { cancelListenerLocked() }
         return listenerBaseUrl
     }
 
@@ -351,12 +399,27 @@ final class MobileLanService {
         return ["pair_id": pairId, "pair_token": token, "peer_device_id": store.localDeviceId, "peer_label": label]
     }
 
+    private func listenerIsActive() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return listener != nil && store.nowUs() < listenerExpiresUs
+    }
+
+    private func strictNonNegativeInt(_ value: Any?) throws -> Int {
+        guard let value = value else { return 0 }
+        if value is Bool { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
+        guard let number = value as? NSNumber else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
+        let d = number.doubleValue
+        guard d.isFinite, d.rounded(.towardZero) == d, d >= 0, d <= Double(Int.max) else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
+        return Int(d)
+    }
+
     private func receiveSyncPush(pairId: String, pairToken: String, requestId: String, timestampUs: Int64, payload: [String: Any], pullObs: Int, pullLive: Int) throws -> [String: Any] {
         guard let pair = store.getPair(pairId), LanCrypto.constantTimeEquals(Data(pair.pairToken.utf8), Data(pairToken.utf8)) else { throw NSError(domain: "WebActogram", code: 36, userInfo: [NSLocalizedDescriptionKey: "unauthorized"]) }
         guard requestId.count >= 16, requestId.count <= 64, requestId.allSatisfy({ $0.isHexDigit }) else { throw NSError(domain: "WebActogram", code: 36, userInfo: [NSLocalizedDescriptionKey: "invalid request identifier"]) }
         let now = store.nowUs()
-        guard abs(now - timestampUs) <= 300_000_000 else { throw NSError(domain: "WebActogram", code: 36, userInfo: [NSLocalizedDescriptionKey: "unauthorized"]) }
+        guard timestampUs >= now - 300_000_000 && timestampUs <= now + 300_000_000, pullObs >= 0, pullLive >= 0 else { throw NSError(domain: "WebActogram", code: 36, userInfo: [NSLocalizedDescriptionKey: "unauthorized"]) }
         guard try store.rememberRequest(pairId: pairId, requestId: requestId, nowUs: now) else { throw NSError(domain: "WebActogram", code: 37, userInfo: [NSLocalizedDescriptionKey: "replayed"]) }
+        guard listenerIsActive() else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
         let imported = try store.importSyncPayload(payload, expectedPeerDeviceId: pair.peerDeviceId)
         let localPage = store.localSyncPage(obsOffset: pullObs, liveOffset: pullLive)
         let observations = localPage["observations"] as? [[String: Any]] ?? []
@@ -406,7 +469,7 @@ final class MobileLanService {
         connection.stateUpdateHandler = { state in
             switch state { case .ready: semaphore.signal(); case .failed(let error): failure = error; semaphore.signal(); default: break }
         }
-        connection.start(queue: queue)
+        connection.start(queue: connectionQueue)
         if semaphore.wait(timeout: .now() + timeout) == .timedOut { connection.cancel(); throw NSError(domain: "WebActogram", code: 38, userInfo: [NSLocalizedDescriptionKey: "connection timed out"]) }
         if let failure = failure { throw failure }
         return connection
@@ -437,9 +500,12 @@ final class MobileLanService {
     }
 
     private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        defer { connection.cancel() }
+        let key = ObjectIdentifier(connection)
+        lock.lock(); activeConnections[key] = connection; lock.unlock()
+        connection.start(queue: connectionQueue)
+        defer { lock.lock(); activeConnections.removeValue(forKey: key); lock.unlock(); connection.cancel() }
         do {
+            guard listenerIsActive() else { return }
             let head = try receiveExact(8, connection: connection, timeout: 15)
             guard head.count == 8, Array(head.prefix(6)) == Array("WALAN1".utf8) else { return }
             let purpose = Int(head[6]); let idLength = Int(head[7])
@@ -463,6 +529,7 @@ final class MobileLanService {
             guard let resolvedKey = authKey else { return }
             let serverPrivate = LanCrypto.randomBytes(32); let serverPublic = try LanCrypto.x25519Public(serverPrivate); let serverNonce = LanCrypto.randomBytes(16)
             let serverHello = LanCrypto.serverHello(purpose: purpose, credentialId: hello.credentialId, clientPub: hello.clientPublic, clientNonce: hello.clientNonce, serverPub: serverPublic, serverNonce: serverNonce, authKey: resolvedKey)
+            guard listenerIsActive() else { return }
             try sendBytes(serverHello, connection: connection, timeout: 15)
             let shared = try LanCrypto.x25519Shared(serverPrivate, hello.clientPublic)
             let transcript = LanCrypto.handshakeTranscript(purpose: purpose, credentialId: hello.credentialId, clientPub: hello.clientPublic, clientNonce: hello.clientNonce, serverPub: serverPublic, serverNonce: serverNonce)
@@ -472,6 +539,7 @@ final class MobileLanService {
             guard let request = try JSONSerialization.jsonObject(with: requestPlain) as? [String: Any] else { return }
             var response: [String: Any]
             do {
+                guard listenerIsActive() else { throw NSError(domain: "WebActogram", code: 43, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
                 let result: [String: Any]
                 if purpose == LanCrypto.purposePairClaim {
                     guard Set(request.keys) == Set(["device_id", "base_url"]), let deviceId = request["device_id"] as? String, let baseUrl = request["base_url"] as? String, let hash = credentialHash else { throw NSError(domain: "WebActogram", code: 41, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
@@ -481,7 +549,9 @@ final class MobileLanService {
                     guard let pair = pair, Set(request.keys).isSubset(of: allowed), let requestId = request["request_id"] as? String, let payload = request["payload"] as? [String: Any] else { throw NSError(domain: "WebActogram", code: 41, userInfo: [NSLocalizedDescriptionKey: "rejected"]) }
                     let timestampText = request["timestamp"].map { String(describing: $0) } ?? ""
                     let timestampUs = Int64(timestampText) ?? 0
-                    result = try receiveSyncPush(pairId: pair.pairId, pairToken: pair.pairToken, requestId: requestId, timestampUs: timestampUs, payload: payload, pullObs: request["pull_obs_offset"] as? Int ?? 0, pullLive: request["pull_live_offset"] as? Int ?? 0)
+                    let pullObs = try strictNonNegativeInt(request["pull_obs_offset"])
+                    let pullLive = try strictNonNegativeInt(request["pull_live_offset"])
+                    result = try receiveSyncPush(pairId: pair.pairId, pairToken: pair.pairToken, requestId: requestId, timestampUs: timestampUs, payload: payload, pullObs: pullObs, pullLive: pullLive)
                 }
                 response = ["ok": true, "result": result]
             } catch {

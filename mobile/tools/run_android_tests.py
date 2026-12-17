@@ -23,6 +23,7 @@ def main():
         source_root / "ObservationContract.java",
         source_root / "LanCrypto.java",
         source_root / "QrSvg.java",
+        source_root / "SyncRules.java",
         tests_root / "ObservationContractTest.java",
         tests_root / "MobileLanContractTest.java",
     ]

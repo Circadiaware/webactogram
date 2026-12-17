@@ -7,6 +7,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
     let store: ObservationStore
     let edition: String
     let lanService: MobileLanService
+    private let lanQueue = DispatchQueue(label: "org.webactogram.lan.bridge", qos: .userInitiated)
 
     init(store: ObservationStore, edition: String) {
         self.store = store
@@ -46,6 +47,18 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
               let id = body["id"] as? String,
               let method = body["method"] as? String else { return }
         let args = body["args"] as? [Any] ?? []
+        let lanMethods: Set<String> = ["enableLanShare", "disableLanShare", "createPairInvite", "joinPairInvite", "syncNow"]
+        if lanMethods.contains(method) {
+            lanQueue.async { [weak self] in
+                guard let self = self else { return }
+                let result = self.handle(method: method, args: args)
+                let encoded = self.jsStringLiteral(result)
+                DispatchQueue.main.async { [weak self] in
+                    self?.webView?.evaluateJavaScript("window.__waNativeResolve(\(self?.jsStringLiteral(id) ?? "\"\""), \(encoded));", completionHandler: nil)
+                }
+            }
+            return
+        }
         let result = handle(method: method, args: args)
         let encoded = jsStringLiteral(result)
         DispatchQueue.main.async { [weak self] in

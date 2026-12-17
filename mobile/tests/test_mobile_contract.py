@@ -66,8 +66,9 @@ def test_android_java_sources_are_framework_only_and_never_read_content_or_event
     schema = store.lower().split("create table observations", 1)[1].split("without rowid", 1)[0]
     for forbidden_col in ("title", "url", "package_name", "class_name", "extras"):
         assert forbidden_col not in schema
-    for token in ("CREATE TABLE IF NOT EXISTS pairs", "CREATE TABLE IF NOT EXISTS invites", "CREATE TABLE IF NOT EXISTS seen_requests", "CREATE TABLE IF NOT EXISTS live_runs", "localSyncPage", "importSyncPayload"):
+    for token in ("CREATE TABLE IF NOT EXISTS pairs", "CREATE TABLE IF NOT EXISTS invites", "CREATE TABLE IF NOT EXISTS seen_requests", "CREATE TABLE IF NOT EXISTS live_runs", "CREATE TABLE IF NOT EXISTS synced_observations", "CREATE VIEW IF NOT EXISTS all_observations", "timestamp_utc_us", "uiSourceKey", "localSyncPage", "importSyncPayload"):
         assert token in store, token
+    assert 'cv.put("timestamp_utc_us", item.getLong("timestamp_utc_us"))' in store
     bridge = sources["NativeBridge.java"]
     for method in ("getState", "attestSoleUser", "setConsent", "openUsageAccessSettings", "refreshSource", "recordInAppTimestamp", "getObservationsBetween", "exportObservations", "saveExport", "enableLanShare", "disableLanShare", "createPairInvite", "joinPairInvite", "syncNow"):
         assert "@JavascriptInterface\n    public String " + method in bridge
@@ -75,8 +76,12 @@ def test_android_java_sources_are_framework_only_and_never_read_content_or_event
     for token in ("x25519", "chacha20Xor", "hkdfSha256", "hmacSha256", "parseClientHello", "parseServerHello", "sealFrame", "openFrame"):
         assert token in crypto, token
     lan = sources["MobileLanService.java"]
-    for token in ("wa-lan://", "PURPOSE_PAIR_CLAIM", "PURPOSE_SYNC_PUSH", "activeInviteHashes", "consumeInvite", "rememberRequest", "ttl_seconds", "Stop sharing", "plaintext LAN transport"):
+    for token in ("wa-lan://", "PURPOSE_PAIR_CLAIM", "PURPOSE_SYNC_PUSH", "activeInviteHashes", "consumeInvite", "rememberRequest", "ttl_seconds", "Stop sharing", "plaintext LAN transport", "SyncRules.isFreshRequestTimestamp", "SyncRules.canonicalPrivateIpv4", "MAX_PREAUTH_CONNECTIONS", "connectionSlots", "closeConnections"):
         assert token in lan, token
+    assert "Math.abs(now - timestamp)" not in lan
+    rules = sources["SyncRules.java"]
+    for token in ("isFreshRequestTimestamp", "isValidUtcTimestampUs", "isValidRequestId", "canonicalPrivateIpv4", "decideLiveRunMerge", "uiSourceKey"):
+        assert token in rules, token
     assert "http://" not in lan and "http://" not in sources["LanCrypto.java"]
     activity = sources["MainActivity.java"]
     assert "setAllowFileAccess(false)" in activity and "setAllowContentAccess(false)" in activity
@@ -136,8 +141,15 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     for token in ("import CryptoKit", "Curve25519.KeyAgreement", "chacha20Xor", "hkdfSha256", "hmacSha256", "parseClientHello", "parseServerHello", "sealFrame", "openFrame", "wa-lan-v1"):
         assert token in lan_crypto_swift, token
     lan_service_swift = (ios / "MobileLanService.swift").read_text(encoding="utf-8")
-    for token in ("wa-lan://", "purposePairClaim", "purposeSyncPush", "NWListener", "NWConnection", "ttl_seconds", "remaining_seconds", "plaintext LAN transport", "importSyncPayload", "localSyncPage", "Stop sharing"):
+    for token in ("wa-lan://", "purposePairClaim", "purposeSyncPush", "NWListener", "NWConnection", "ttl_seconds", "remaining_seconds", "plaintext LAN transport", "importSyncPayload", "localSyncPage", "Stop sharing", "connectionQueue", "requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(chosen), port: .any)", "listenerIsActive", "cancelListenerLocked", "canonicalPrivateIpv4", "strictNonNegativeInt", "exactDictionaryArray", "accessLock.lock()"):
         assert token in lan_service_swift, token
+    assert "WA_LAN_PORT" not in lan_service_swift
+    assert "abs(now - timestampUs)" not in lan_service_swift
+    observation_store_swift = (ios / "ObservationStore.swift").read_text(encoding="utf-8")
+    for token in ("accessLock.lock()", "timestampUtcUs", "live_runs", "data.liveRuns", "synced source is read-only"):
+        assert token in observation_store_swift, token
+    bridge_swift = (ios / "NativeBridge.swift").read_text(encoding="utf-8")
+    assert "lanQueue.async" in bridge_swift
     for swift_lan_text in (lan_crypto_swift, lan_service_swift):
         assert "http://" not in swift_lan_text.replace("http://www.w3.org/2000/svg", "")
     assert "WKWebView" in swift and "WKScriptMessageHandler" in swift and "WebActogramNative" in swift
@@ -186,8 +198,8 @@ def test_android_pure_jvm_contracts_and_python_java_lan_interop():
     assert (jdk / "bin").is_dir()
     result = subprocess.run([sys.executable, str(ROOT / "mobile" / "tools" / "run_android_tests.py")], cwd=str(ROOT), capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "CHECKS 17" in result.stdout and "CHECKS 25" in result.stdout
-    assert result.stdout.count("PASS ") == 42
+    assert "CHECKS 17" in result.stdout and "CHECKS 55" in result.stdout
+    assert result.stdout.count("PASS ") == 72
     java_vectors = {}
     for line in result.stdout.splitlines():
         if line.startswith("VECTOR "):

@@ -33,7 +33,7 @@
     knownSources: new Set(),
     selected: null,
     setup: { choice: null, selected: new Set() },
-    pairing: { invite: null, deadline: 0, expiring: false, timer: null }
+    pairing: { invite: null, deadline: 0, expiresUs: null, expiring: false, timer: null }
   };
 
   function esc(value) {
@@ -332,7 +332,7 @@
         }).join('; ');
         var kind = entries[0].obs.evidence_kind === 'direct_input' ? 'Explicit in-app timestamp; foreground-only, not device-wide input coverage.' : 'Sparse indirect history proxy; not continuous use, not monitored quiet and not proof of attention.';
         var chip = entries[0].obs.evidence_kind === 'direct_input' ? 'direct' : 'indirect';
-        rows += '<div class="insp-row"><span class="insp-mark bg-role-' + sourceRole(s.source_id) + '"></span><div><div class="insp-src">' + esc(s.label) + ' <small>' + esc(entries[0].obs.evidence_kind) + '</small></div><div class="insp-detail"><b>' + entries.length + ' timestamp' + (entries.length === 1 ? '' : 's') + ' in this bin.</b> ' + kind + '</div><div class="bin-times">' + esc(times) + '</div></div><span class="chip ochre">' + chip + '</span></div>';
+        rows += '<div class="insp-row"><span class="insp-mark bg-role-' + sourceRole(s.source_id) + '"></span><div><div class="insp-src">' + esc(s.label) + ' <small>' + esc(entries[0].obs.evidence_kind) + ' &middot; ' + esc(entries[0].obs.device_id) + '</small></div><div class="insp-detail"><b>' + entries.length + ' timestamp' + (entries.length === 1 ? '' : 's') + ' in this bin.</b> ' + kind + '</div><div class="bin-times">' + esc(times) + '</div></div><span class="chip ochre">' + chip + '</span></div>';
       });
       if (!rows) rows = '<div class="insp-row"><span class="insp-mark"></span><div><div class="insp-src">Unavailable <small>no stored timestamp</small></div><div class="insp-detail"><b>No evidence recorded in this bin.</b> Missing evidence is unavailable, not monitored quiet and not zero use.</div></div><span class="chip ghost">Unavailable</span></div>';
     }
@@ -422,8 +422,11 @@
     var pairing = state.api.pairing || {};
     var lanHtml = '';
     if (lan.active) {
-      var remaining = Math.max(0, Number(lan.remaining_seconds || 0));
-      state.pairing.deadline = Date.now() + remaining * 1000;
+      if (state.pairing.expiresUs !== lan.expires_utc_us) {
+        state.pairing.expiresUs = lan.expires_utc_us;
+        state.pairing.deadline = Date.now() + Math.max(0, Number(lan.remaining_seconds || 0)) * 1000;
+      }
+      var remaining = Math.max(0, Math.ceil((state.pairing.deadline - Date.now()) / 1000));
       lanHtml = '<div class="setup-capability"><h4>Local-network sharing active &middot; encrypted transport</h4><p><strong>' + esc(lan.base_url) + '</strong> is the active LAN pairing URL for this session. Expires in <span id="lan-countdown">' + esc(remaining) + '</span> s or when you Stop sharing. ' + esc(lan.security || '') + '. <button type="button" class="btn ghost small" id="lan-disable">Stop sharing</button></p><p class="source-capability">' + esc(lan.firewall_guidance || '') + '</p></div>';
       startPairingCountdown();
     } else {
@@ -439,11 +442,14 @@
       var last = pair.last_sync_utc_ms ? isoUtc(pair.last_sync_utc_ms) : 'never';
       return '<div class="device-row"><span class="device-dot coral"></span><div><div class="device-name">' + esc(pair.peer_label) + '<small>' + esc(pair.peer_device_id) + '</small></div><div class="device-sub">Pair ' + esc(pair.pair_id) + ' &middot; sync status: <b>' + esc(pair.last_sync_status || 'not synced yet') + '</b> &middot; last sync ' + esc(last) + ' &middot; imported ' + esc(pair.last_imported) + ' &middot; exported ' + esc(pair.last_exported) + '<br>Peer URL ' + esc(pair.peer_base_url) + '</div></div><div class="device-actions"><button type="button" class="btn accent small" data-sync-now="' + esc(pair.pair_id) + '">Sync now</button></div></div>';
     }).join('') : '<p class="panel-note">No paired devices yet. Create an invite here, enable LAN sharing on the other instance and enter this URL and short code there, or join an invite created by another device.</p>';
+    var deviceRows = (state.api.paired_devices || []).map(function (d) {
+      return '<div class="device-row"><span class="device-dot ' + (d.local ? 'teal' : 'coral') + '"></span><div><div class="device-name">' + esc(d.device_id) + (d.local ? ' (this device)' : ' (paired)') + '</div><div class="device-sub">' + esc(d.observation_count || 0) + ' timestamps retained &middot; ' + esc(d.live_tick_count || 0) + ' live ticks</div></div></div>';
+    }).join('');
     els['pairing-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Explicit opt-in pairing &middot; encrypted LAN</div><h2 class="modal-title">Pair &amp; sync</h2><p class="modal-sub">Pair this device with another WebActogram instance over the same trusted private local network. Sharing is off until you enable it for a bounded session; every connection uses an ephemeral X25519 handshake and ChaCha20 + HMAC-SHA256 authenticated encryption, with no external service or plaintext LAN transport.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close pairing">&times;</button></div>' +
       '<div class="modal-body"><p class="panel-note pair-note">This device: <strong>' + esc(state.api.device_id) + '</strong> &middot; ' + esc(pairing.transport_security || 'LAN sharing off') + '</p>' + lanHtml +
       '<div class="pair-grid"><div class="pair-col host"><div class="pair-col-kicker"><span class="step-no">Host / either direction</span><span class="chip teal">Local QR + URL + code</span></div><h3>Invite a device</h3><button type="button" class="btn accent small" id="pair-create">Create local invite</button>' + inviteHtml + '</div>' +
       '<div class="pair-col peer"><div class="pair-col-kicker"><span class="step-no">Join an invite</span><span class="chip ghost">Manual URL + short code</span></div><h3>Pair and sync now</h3><label class="tool-label" for="pair-url">Inviter URL (active wa-lan:// URL)</label><input class="date-input pair-input" id="pair-url" type="text" placeholder="wa-lan://192.168.1.10:PORT" autocomplete="off"><label class="tool-label" for="pair-code">Short code</label><input class="date-input pair-input" id="pair-code" type="text" placeholder="16-character code" autocomplete="off"><div class="live-controls"><button type="button" class="btn primary small" id="pair-join">Pair and sync</button><span class="chip ghost">Explicit action required</span></div><p class="source-capability">Both devices must enable LAN sharing and be on the same trusted local network. Only allowlisted timestamps, live sampling runs, cadence, observed offsets and pseudonymous device provenance are exchanged. Unpaired, malformed, stale and replayed requests are rejected; gaps and per-device overlap are preserved, never labeled simultaneous.</p></div></div>' +
-      '<h3 class="setup-h2 pair-devices-title">Paired devices</h3><div class="device-list">' + pairRows + '</div></div>' +
+      '<h3 class="setup-h2 pair-devices-title">Paired devices</h3><div class="device-list">' + pairRows + '</div><h3 class="setup-h2 pair-devices-title">Device provenance</h3><div class="device-list">' + deviceRows + '</div></div>' +
       '<div class="modal-foot"><div class="note">Local data remains usable offline and is never deleted by pairing or a failed sync; retry Sync now after the peer returns without re-pairing. No background service or automatic sharing runs.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Close</button></div></div></div>';
   }
 
@@ -451,7 +457,7 @@
   function closeDialog(dialog) { if (dialog.open) dialog.close(); }
 
   function renderSetup() {
-    var s = state.setup; var sources = state.api.sources || [];
+    var s = state.setup; var sources = (state.api.sources || []).filter(function (src) { return src.consent !== 'synced'; });
     var sourceRows = sources.length ? sources.map(function (src) {
       var enabled = src.consent === 'enabled'; var checked = enabled || s.selected.has(src.source_id);
       return '<label class="setup-source-row"><input type="checkbox" data-setup-source="' + esc(src.source_id) + '"' + (checked ? ' checked' : '') + (enabled ? ' disabled' : '') + '><span><strong>' + esc(src.label) + '</strong><span class="source-consent ' + esc(src.consent) + '">' + esc(CONSENT_LABEL[src.consent] || src.consent) + '</span><span class="source-capability">' + esc(src.capability_note) + '</span></span></label>';

@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 
 /** Explicit session-only encrypted LAN pairing and bounded paginated sync for mobile clients. */
 public final class MobileLanService {
@@ -58,6 +59,7 @@ public final class MobileLanService {
         final ServerSocket serverSocket;
         final Set<Socket> connections = Collections.synchronizedSet(new HashSet<Socket>());
         final Thread thread;
+        final Semaphore connectionSlots = new Semaphore(SyncRules.MAX_PREAUTH_CONNECTIONS);
         volatile boolean closed = false;
 
         LanListener(String host, int port, long startedUtcUs, long expiresUtcUs, int ttlSeconds, ServerSocket serverSocket) throws IOException {
@@ -76,14 +78,18 @@ public final class MobileLanService {
 
         void start() { thread.start(); }
 
-        void close() {
-            closed = true;
-            try { serverSocket.close(); } catch (IOException ignored) { }
+        void closeConnections() {
             List<Socket> active;
             synchronized (connections) { active = new ArrayList<>(connections); connections.clear(); }
             for (Socket socket : active) {
                 try { socket.close(); } catch (IOException ignored) { }
             }
+        }
+
+        void close() {
+            closed = true;
+            try { serverSocket.close(); } catch (IOException ignored) { }
+            closeConnections();
             try { thread.join(2000); } catch (InterruptedException exc) { Thread.currentThread().interrupt(); }
         }
 
@@ -101,6 +107,10 @@ public final class MobileLanService {
                     try { conn.close(); } catch (IOException ignored) { }
                     break;
                 }
+                if (!connectionSlots.tryAcquire()) {
+                    try { conn.close(); } catch (IOException ignored) { }
+                    continue;
+                }
                 connections.add(conn);
                 final Socket accepted = conn;
                 Thread worker = new Thread(new Runnable() {
@@ -109,6 +119,7 @@ public final class MobileLanService {
                         finally {
                             connections.remove(accepted);
                             try { accepted.close(); } catch (IOException ignored) { }
+                            connectionSlots.release();
                         }
                     }
                 }, "WebActogramLanConnection");
@@ -116,6 +127,7 @@ public final class MobileLanService {
                 worker.start();
             }
             try { serverSocket.close(); } catch (IOException ignored) { }
+            closeConnections();
         }
     }
 
@@ -134,7 +146,7 @@ public final class MobileLanService {
                     if (address.isLoopbackAddress() || address.isAnyLocalAddress() || address.isMulticastAddress()) continue;
                     if (!(address.isSiteLocalAddress() || address.isLinkLocalAddress())) continue;
                     String text = address.getHostAddress();
-                    if (isPrivateIPv4(text) && !out.contains(text)) out.add(text);
+                    if (SyncRules.isPrivateOrLinkLocalIpv4(text) && !out.contains(text)) out.add(text);
                 }
             }
         } catch (Exception ignored) { }
@@ -153,30 +165,12 @@ public final class MobileLanService {
         if (colon <= 0 || rest.indexOf(':', colon + 1) != -1) throw new IllegalArgumentException("local-network URL must be wa-lan://IP:PORT");
         String host = rest.substring(0, colon);
         String portText = rest.substring(colon + 1);
-        if (!isPrivateIPv4(host)) throw new IllegalArgumentException("local-network URL must be a private or link-local LAN address");
+        String canonicalHost = SyncRules.canonicalPrivateIpv4(host);
+        if (canonicalHost == null) throw new IllegalArgumentException("local-network URL must be a private or link-local LAN address");
         int port;
         try { port = Integer.parseInt(portText); } catch (NumberFormatException exc) { throw new IllegalArgumentException("local-network URL must contain a port"); }
         if (port < 1 || port > 65535) throw new IllegalArgumentException("local-network URL must be wa-lan://IP:PORT");
-        return "wa-lan://" + host + ":" + port;
-    }
-
-    private static boolean isPrivateIPv4(String host) {
-        if (host == null) return false;
-        String[] parts = host.split("\\.", -1);
-        if (parts.length != 4) return false;
-        int[] octets = new int[4];
-        for (int i = 0; i < 4; i++) {
-            String part = parts[i];
-            if (part.length() == 0 || part.length() > 3) return false;
-            if (part.length() > 1 && part.startsWith("0")) return false;
-            for (int j = 0; j < part.length(); j++) if (!Character.isDigit(part.charAt(j))) return false;
-            try { octets[i] = Integer.parseInt(part); } catch (NumberFormatException exc) { return false; }
-            if (octets[i] < 0 || octets[i] > 255) return false;
-        }
-        return octets[0] == 10
-                || (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31)
-                || (octets[0] == 192 && octets[1] == 168)
-                || (octets[0] == 169 && octets[1] == 254);
+        return "wa-lan://" + canonicalHost + ":" + port;
     }
 
     private static String[] parseLanUrl(String value) {
@@ -280,8 +274,14 @@ public final class MobileLanService {
             long expires = now + (long) ttl * 1_000_000L;
             LanListener created = new LanListener(chosen, server.getLocalPort(), now, expires, ttl, server);
             listener = created;
-            store.setSetting("lan_preferred_port", String.valueOf(created.port));
-            created.start();
+            try {
+                store.setSetting("lan_preferred_port", String.valueOf(created.port));
+                created.start();
+            } catch (RuntimeException exc) {
+                listener = null;
+                created.close();
+                throw exc;
+            }
             return statusLocked();
         }
     }
@@ -445,15 +445,11 @@ public final class MobileLanService {
         if (pair == null || !LanCrypto.constantTimeEquals(LanCrypto.utf8(pairToken), LanCrypto.utf8(pair.getString("pair_token")))) {
             throw new LanAuthException("invalid pairing credentials");
         }
-        if (requestId == null || requestId.length() < 16 || requestId.length() > 64) throw new LanAuthException("invalid request identifier");
-        for (int i = 0; i < requestId.length(); i++) {
-            char ch = requestId.charAt(i);
-            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) throw new LanAuthException("invalid request identifier");
-        }
+        if (!SyncRules.isValidRequestId(requestId)) throw new LanAuthException("invalid request identifier");
         long timestamp;
         try { timestamp = Long.parseLong(String.valueOf(timestampText)); } catch (Exception exc) { throw new LanAuthException("invalid request timestamp"); }
         long now = store.nowUs();
-        if (Math.abs(now - timestamp) > 300_000_000L) throw new LanAuthException("stale request timestamp");
+        if (!SyncRules.isFreshRequestTimestamp(timestamp, now)) throw new LanAuthException("stale request timestamp");
         if (!store.rememberRequest(pairId, requestId, now, 7200_000_000L)) throw new LanReplayException("replayed sync request");
         JSONObject imported = store.importSyncPayload(payload, pair.getString("peer_device_id"));
         JSONObject localPage = store.localSyncPage(pullObs, pullLive);
@@ -474,7 +470,7 @@ public final class MobileLanService {
 
     private void handleServerConnection(Socket conn) {
         try {
-            conn.setSoTimeout(15000);
+            conn.setSoTimeout(10000);
             InputStream input = conn.getInputStream();
             OutputStream output = conn.getOutputStream();
             byte[] head = readExact(input, 8);
@@ -532,9 +528,6 @@ public final class MobileLanService {
                 } else {
                     String requestId = request.optString("request_id", null);
                     if (requestId == null || !request.has("timestamp") || !request.has("payload")) throw new IllegalArgumentException("sync request fields not allowlisted");
-                    for (String key : new String[]{"request_id", "timestamp", "payload", "pull_obs_offset", "pull_live_offset"}) {
-                        if (request.has(key) && !"request_id".equals(key) && !"timestamp".equals(key) && !"payload".equals(key) && !"pull_obs_offset".equals(key) && !"pull_live_offset".equals(key)) throw new IllegalArgumentException("sync request fields not allowlisted");
-                    }
                     java.util.Iterator<String> keysIt = request.keys();
                     while (keysIt.hasNext()) {
                         String key = keysIt.next();
@@ -542,6 +535,7 @@ public final class MobileLanService {
                     }
                     int pullObs = request.has("pull_obs_offset") ? request.getInt("pull_obs_offset") : 0;
                     int pullLive = request.has("pull_live_offset") ? request.getInt("pull_live_offset") : 0;
+                    if (pullObs < 0 || pullLive < 0) throw new IllegalArgumentException("sync pull offsets must be non-negative");
                     Object payloadValue = request.get("payload");
                     if (!(payloadValue instanceof JSONObject)) throw new IllegalArgumentException("sync payload must be an object");
                     String timestampText = String.valueOf(request.get("timestamp"));

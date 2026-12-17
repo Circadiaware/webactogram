@@ -94,6 +94,38 @@ public final class MobileLanContractTest {
         try { QrSvg.svg("wa-lan://192.168.1.20:5000/" + "A".repeat(40)); } catch (IllegalArgumentException exc) { qrTooLong = true; }
         check(qrTooLong, "QR payload beyond version 3-L capacity rejected");
 
+        long nowUs = 1_797_500_000_000_000L;
+        check(SyncRules.isFreshRequestTimestamp(nowUs, nowUs), "fresh request timestamp at now accepted");
+        check(SyncRules.isFreshRequestTimestamp(nowUs - 300_000_000L, nowUs), "fresh request at skew boundary accepted");
+        check(SyncRules.isFreshRequestTimestamp(nowUs + 300_000_000L, nowUs), "fresh request at future skew boundary accepted");
+        check(!SyncRules.isFreshRequestTimestamp(nowUs - 300_000_001L, nowUs), "stale request timestamp rejected");
+        check(!SyncRules.isFreshRequestTimestamp(nowUs + 300_000_001L, nowUs), "future request timestamp rejected");
+        check(!SyncRules.isFreshRequestTimestamp(Long.MIN_VALUE, nowUs), "extreme min timestamp cannot overflow freshness check");
+        check(!SyncRules.isFreshRequestTimestamp(Long.MAX_VALUE, nowUs), "extreme max timestamp rejected by freshness check");
+        check(SyncRules.isValidUtcTimestampUs(nowUs - 1_000_000L, nowUs), "past UTC microsecond timestamp accepted");
+        check(!SyncRules.isValidUtcTimestampUs(0L, nowUs), "zero UTC timestamp rejected");
+        check(!SyncRules.isValidUtcTimestampUs(nowUs + SyncRules.FUTURE_SLACK_US + 1L, nowUs), "far-future UTC timestamp rejected");
+        check(SyncRules.isValidRequestId("0123456789abcdef01234567"), "lowercase hex request id accepted");
+        check(!SyncRules.isValidRequestId("0123456789ABCDEF01234567"), "uppercase request id rejected");
+        check(!SyncRules.isValidRequestId("short"), "short request id rejected");
+        check(SyncRules.isValidOffset(-720L) && SyncRules.isValidOffset(840L), "offset boundaries accepted");
+        check(!SyncRules.isValidOffset(-721L) && !SyncRules.isValidOffset(841L), "out-of-range offset rejected");
+        check(SyncRules.isValidCadence(1L) && SyncRules.isValidCadence(3600L) && !SyncRules.isValidCadence(0L), "cadence bounds enforced");
+        check(SyncRules.isValidEvidenceKind("indirect_history") && SyncRules.isValidEvidenceKind("direct_input") && !SyncRules.isValidEvidenceKind("title"), "evidence kind allowlist enforced");
+        check(SyncRules.isValidLiveState("direct_input") && SyncRules.isValidLiveState("monitored_quiet") && SyncRules.isValidLiveState("unavailable") && !SyncRules.isValidLiveState("other"), "live state allowlist enforced");
+        check("192.168.1.20".equals(SyncRules.canonicalPrivateIpv4("192.168.1.20")), "canonical private IPv4 accepted");
+        check("10.0.2.15".equals(SyncRules.canonicalPrivateIpv4("10.0.2.15")), "emulator private IPv4 accepted");
+        check(SyncRules.canonicalPrivateIpv4("010.0.0.1") == null, "leading-zero IPv4 rejected");
+        check(SyncRules.canonicalPrivateIpv4("192.168.001.1") == null, "leading-zero last octet rejected");
+        check(SyncRules.canonicalPrivateIpv4("+192.168.1.1") == null, "signed IPv4 rejected");
+        check(SyncRules.canonicalPrivateIpv4("127.0.0.1") == null, "loopback IPv4 rejected");
+        check(SyncRules.canonicalPrivateIpv4("8.8.8.8") == null, "public IPv4 rejected");
+        check(SyncRules.decideLiveRunMerge(false, "", 0, 0, true, 0, 0, "direct_input", 60, 300, true, 0, 1) == SyncRules.LiveRunMerge.INSERT, "live run insert decision");
+        check(SyncRules.decideLiveRunMerge(true, "direct_input", 60, 300, true, 0, 1, "direct_input", 60, 300, true, 0, 3) == SyncRules.LiveRunMerge.EXTEND, "live run monotonic extend decision");
+        check(SyncRules.decideLiveRunMerge(true, "direct_input", 60, 300, true, 0, 3, "direct_input", 60, 300, true, 0, 2) == SyncRules.LiveRunMerge.DUPLICATE, "live run stale duplicate decision");
+        check(SyncRules.decideLiveRunMerge(true, "direct_input", 60, 300, true, 0, 1, "monitored_quiet", 60, 300, true, 0, 2) == SyncRules.LiveRunMerge.CONFLICT, "live run immutable attribute conflict decision");
+        check(SyncRules.uiSourceKey("dev_remote", "android:usage:user_interaction", "dev_local").contains("dev_remote"), "synced source UI key namespaces remote device provenance");
+
         System.out.println("VECTOR code=" + new String(code, StandardCharsets.UTF_8));
         System.out.println("VECTOR client_hello=" + LanCrypto.bytesToHex(hello));
         System.out.println("VECTOR server_hello=" + LanCrypto.bytesToHex(serverHello));
