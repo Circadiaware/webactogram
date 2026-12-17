@@ -23,6 +23,8 @@ final class ObservationStore {
         var sourceId: String
         var evidenceKind: String
         var timestampUtcMs: Int64
+        var timestampUtcUs: Int64? = nil
+        var effectiveTimestampUtcUs: Int64 { timestampUtcUs ?? timestampUtcMs * 1000 }
         var observedOffsetMinutes: Int?
         var cadenceSeconds: Int?
         var acquiredUtcMs: Int64
@@ -33,6 +35,10 @@ final class ObservationStore {
         var attestedAtUtcMs: Int64?
         var sources: [Source]
         var observations: [Observation]
+        var pairs: [PairRecord]? = nil
+        var invites: [InviteRecord]? = nil
+        var seenRequests: [SeenRequestRecord]? = nil
+        var liveRuns: [LiveRunRecord]? = nil
     }
 
     static let androidUsageSource = "android:usage:user_interaction"
@@ -40,7 +46,9 @@ final class ObservationStore {
     static let attestationVersion = "sole_user_v1"
     private let fileURL: URL
     private let exportDir: URL
-    private var data: StoreData
+    var data: StoreData
+    let accessLock = NSRecursiveLock()
+    func withAccessLock<T>(_ body: () throws -> T) rethrows -> T { accessLock.lock(); defer { accessLock.unlock() }; return try body() }
     private(set) var storageError: String?
 
     init() {
@@ -99,7 +107,8 @@ final class ObservationStore {
         ))
     }
 
-    private func save() throws {
+    func save() throws {
+        accessLock.lock(); defer { accessLock.unlock() }
         if let storageError = storageError {
             throw NSError(domain: "WebActogram", code: 10, userInfo: [NSLocalizedDescriptionKey: storageError])
         }
@@ -115,7 +124,7 @@ final class ObservationStore {
         return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
     }
 
-    private func orNull<T>(_ value: T?) -> Any {
+    func orNull<T>(_ value: T?) -> Any {
         if let present = value { return present }
         return NSNull()
     }
@@ -134,6 +143,7 @@ final class ObservationStore {
     }
 
     func attestSoleUser() throws {
+        accessLock.lock(); defer { accessLock.unlock() }
         let previous = data
         data.attestationVersion = Self.attestationVersion
         data.attestedAtUtcMs = Int64(Date().timeIntervalSince1970 * 1000.0)
@@ -141,6 +151,7 @@ final class ObservationStore {
     }
 
     func setConsent(sourceId: String, action: String) throws {
+        accessLock.lock(); defer { accessLock.unlock() }
         let mapped: String
         switch action {
         case "enable", "enabled": mapped = "enabled"
@@ -151,6 +162,7 @@ final class ObservationStore {
         guard let index = data.sources.firstIndex(where: { $0.sourceId == sourceId }) else {
             throw NSError(domain: "WebActogram", code: 2, userInfo: [NSLocalizedDescriptionKey: "unknown source"])
         }
+        if data.sources[index].consent == "synced" { throw NSError(domain: "WebActogram", code: 4, userInfo: [NSLocalizedDescriptionKey: "synced source is read-only"]) }
         if mapped == "enabled" && data.attestationVersion != Self.attestationVersion {
             throw NSError(domain: "WebActogram", code: 3, userInfo: [NSLocalizedDescriptionKey: "sole-user attestation required before enabling a source"])
         }
@@ -160,6 +172,7 @@ final class ObservationStore {
     }
 
     func recordInAppTimestamp() throws -> [String: Any] {
+        accessLock.lock(); defer { accessLock.unlock() }
         guard let index = data.sources.firstIndex(where: { $0.sourceId == Self.inAppSource }) else {
             return ["status": "source_unavailable"]
         }
@@ -193,6 +206,7 @@ final class ObservationStore {
     }
 
     func refreshSource(_ sourceId: String) -> [String: Any] {
+        accessLock.lock(); defer { accessLock.unlock() }
         guard sourceId == Self.inAppSource else { return ["status": "unsupported"] }
         guard let index = data.sources.firstIndex(where: { $0.sourceId == sourceId }) else { return ["status": "source_unavailable"] }
         if data.sources[index].consent != "enabled" { return ["status": "consent_required"] }
@@ -202,10 +216,18 @@ final class ObservationStore {
         ]
     }
 
+    func uiSourceKey(deviceId: String, sourceId: String) -> String {
+        accessLock.lock(); defer { accessLock.unlock() }
+        return deviceId == data.deviceId ? sourceId : "synced:\(sourceId)@\(deviceId)"
+    }
+
     func stateJson(edition: String) -> String {
+        accessLock.lock(); defer { accessLock.unlock() }
         var sourcesOut: [[String: Any]] = []
-        for source in data.sources {
-            let matching = data.observations.filter { $0.sourceId == source.sourceId }
+        var remoteGroups: [String: (deviceId: String, sourceId: String)] = [:]
+        let localDevice = data.deviceId
+        for source in data.sources where source.consent != "synced" {
+            let matching = data.observations.filter { $0.deviceId == localDevice && $0.sourceId == source.sourceId }
             let first = matching.map { $0.timestampUtcMs }.min()
             let last = matching.map { $0.timestampUtcMs }.max()
             sourcesOut.append([
@@ -220,6 +242,42 @@ final class ObservationStore {
                 "last_queried_utc_ms": orNull(source.lastQueriedMs),
                 "coverage_start_utc_ms": orNull(source.coverageStartMs),
                 "coverage_end_utc_ms": orNull(source.coverageEndMs),
+                "observation_count": matching.count,
+                "first_timestamp_utc_ms": orNull(first),
+                "last_timestamp_utc_ms": orNull(last)
+            ])
+        }
+        for o in data.observations where o.deviceId != localDevice {
+            let key = uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId)
+            if remoteGroups[key] == nil { remoteGroups[key] = (o.deviceId, o.sourceId) }
+        }
+        for r in (data.liveRuns ?? []) where r.deviceId != localDevice {
+            let key = uiSourceKey(deviceId: r.deviceId, sourceId: r.sourceId)
+            if remoteGroups[key] == nil { remoteGroups[key] = (r.deviceId, r.sourceId) }
+        }
+        for key in remoteGroups.keys.sorted() {
+            guard let group = remoteGroups[key] else { continue }
+            let matching = data.observations.filter { $0.deviceId == group.deviceId && $0.sourceId == group.sourceId }
+            var kind = "indirect_history"
+            if let firstObs = matching.first {
+                kind = firstObs.evidenceKind
+            } else if let run = (data.liveRuns ?? []).first(where: { $0.deviceId == group.deviceId && $0.sourceId == group.sourceId }) {
+                kind = run.state == "direct_input" ? "direct_input" : "indirect_history"
+            }
+            let first = matching.map { $0.timestampUtcMs }.min()
+            let last = matching.map { $0.timestampUtcMs }.max()
+            sourcesOut.append([
+                "source_id": key,
+                "label": "\(group.sourceId) (synced \(group.deviceId))",
+                "family": matching.isEmpty ? "synced_live" : "synced_remote",
+                "evidence_kind": kind,
+                "capability_note": "Synced timestamp-only observations from paired device \(group.deviceId); per-device provenance and overlapping coverage remain inspectable and same-bin events are not labeled simultaneous. No content fields are present.",
+                "consent": "synced",
+                "status": "synced",
+                "error_code": NSNull(),
+                "last_queried_utc_ms": NSNull(),
+                "coverage_start_utc_ms": NSNull(),
+                "coverage_end_utc_ms": NSNull(),
                 "observation_count": matching.count,
                 "first_timestamp_utc_ms": orNull(first),
                 "last_timestamp_utc_ms": orNull(last)
@@ -250,7 +308,7 @@ final class ObservationStore {
                 "foregroundInAppCapture": true,
                 "backgroundCollection": false,
                 "monitoredQuiet": false,
-                "lanSync": false,
+                "lanSync": true,
                 "familyControls": false
             ]
         ]
@@ -258,15 +316,18 @@ final class ObservationStore {
     }
 
     func observationsBetween(startMs: Int64, endMs: Int64) -> String {
+        accessLock.lock(); defer { accessLock.unlock() }
         let rows: [[String: Any]] = data.observations
-            .filter { $0.timestampUtcMs >= startMs && $0.timestampUtcMs < endMs }
+            .filter { $0.effectiveTimestampUtcUs >= startMs * 1000 && $0.effectiveTimestampUtcUs < endMs * 1000 }
             .sorted { $0.timestampUtcMs < $1.timestampUtcMs }
             .map { o in
                 [
                     "device_id": o.deviceId,
-                    "source_id": o.sourceId,
+                    "source_id": uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId),
+                    "origin_source_id": o.sourceId,
                     "evidence_kind": o.evidenceKind,
                     "timestamp_utc_ms": o.timestampUtcMs,
+                    "timestamp_utc_us": o.effectiveTimestampUtcUs,
                     "observed_offset_minutes": orNull(o.observedOffsetMinutes),
                     "cadence_seconds": orNull(o.cadenceSeconds),
                     "acquired_utc_ms": o.acquiredUtcMs
@@ -276,6 +337,7 @@ final class ObservationStore {
     }
 
     func exportJson(edition: String) -> String {
+        accessLock.lock(); defer { accessLock.unlock() }
         let observations: [[String: Any]] = data.observations
             .sorted { $0.timestampUtcMs < $1.timestampUtcMs }
             .map { o in
@@ -284,6 +346,7 @@ final class ObservationStore {
                     "source_id": o.sourceId,
                     "evidence_kind": o.evidenceKind,
                     "timestamp_utc_ms": o.timestampUtcMs,
+                    "timestamp_utc_us": o.effectiveTimestampUtcUs,
                     "timestamp_utc": isoUtc(o.timestampUtcMs),
                     "observed_offset_minutes": orNull(o.observedOffsetMinutes),
                     "cadence_seconds": orNull(o.cadenceSeconds),
@@ -299,6 +362,11 @@ final class ObservationStore {
                 "last_queried_utc_ms": orNull(s.lastQueriedMs)
             ]
         }
+        let liveRuns: [[String: Any]] = (data.liveRuns ?? []).map { r in
+            ["device_id": r.deviceId, "source_id": r.sourceId, "state": r.state, "cadence_seconds": r.cadenceSeconds,
+             "window_seconds": r.windowSeconds, "observed_offset_minutes": orNull(r.observedOffsetMinutes),
+             "start_utc_us": r.startUtcUs, "tick_count": r.tickCount, "acquired_utc_us": r.acquiredUtcUs]
+        }
         let root: [String: Any] = [
             "schema": "webactogram.digital.observations.v1",
             "schema_version": "mobile-1",
@@ -308,23 +376,29 @@ final class ObservationStore {
             "edition": edition,
             "scope": "all_stored_observations",
             "sources": sources,
-            "live_runs": [],
+            "live_runs": liveRuns,
             "observations": observations
         ]
         return jsonString(root)
     }
 
     func exportCsv() -> String {
-        var lines = ["device_id,source_id,evidence_kind,timestamp_utc,timestamp_utc_ms,observed_offset_minutes,cadence_seconds,acquired_utc_ms"]
-        for o in data.observations.sorted(by: { $0.timestampUtcMs < $1.timestampUtcMs }) {
+        accessLock.lock(); defer { accessLock.unlock() }
+        var lines = ["record_type,device_id,source_id,kind_or_state,start_utc_us,start_utc,observed_offset_minutes,cadence_seconds,window_seconds,tick_count,acquired_utc_us"]
+        for o in data.observations.sorted(by: { $0.effectiveTimestampUtcUs < $1.effectiveTimestampUtcUs }) {
             let offset = o.observedOffsetMinutes.map { String($0) } ?? ""
             let cadence = o.cadenceSeconds.map { String($0) } ?? ""
-            lines.append([o.deviceId, o.sourceId, o.evidenceKind, isoUtc(o.timestampUtcMs), String(o.timestampUtcMs), offset, cadence, String(o.acquiredUtcMs)].joined(separator: ","))
+            lines.append(["observation", o.deviceId, o.sourceId, o.evidenceKind, String(o.effectiveTimestampUtcUs), isoUtc(o.timestampUtcMs), offset, cadence, "", "", String(o.acquiredUtcMs * 1000)].joined(separator: ","))
+        }
+        for r in (data.liveRuns ?? []).sorted(by: { $0.startUtcUs < $1.startUtcUs }) {
+            let offset = r.observedOffsetMinutes.map { String($0) } ?? ""
+            lines.append(["live_run", r.deviceId, r.sourceId, r.state, String(r.startUtcUs), "", offset, String(r.cadenceSeconds), String(r.windowSeconds), String(r.tickCount), String(r.acquiredUtcUs)].joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
     }
 
     func saveExport(filename: String, content: String, base64: Bool) -> [String: Any] {
+        accessLock.lock(); defer { accessLock.unlock() }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
         let lower = filename.lowercased()
         guard !filename.isEmpty, filename.count <= 96, !filename.contains(".."), filename.unicodeScalars.allSatisfy({ allowed.contains($0) }),

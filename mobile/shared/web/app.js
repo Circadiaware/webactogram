@@ -7,7 +7,7 @@
   var DOW_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var OFFSET_MIN = -new Date().getTimezoneOffset();
   var COLORS = ['#0C6B63', '#CE522B', '#9A6A12', '#5E6A6D'];
-  var CONSENT_LABEL = { off: 'not opted in', enabled: 'enabled', paused: 'paused' };
+  var CONSENT_LABEL = { off: 'not opted in', enabled: 'enabled', paused: 'paused', synced: 'synced' };
   var STATUS_LABEL = {
     not_collected: 'not collected yet', ok: 'last query ok', usage_access_required: 'Usage Access not granted',
     access_denied: 'access denied', unsupported: 'unsupported Android version', source_error: 'query error',
@@ -17,7 +17,7 @@
   ['topbar-status', 'onboarding-banner', 'atlas-subtitle', 'atlas-summary', 'range-presets', 'range-start',
     'range-end', 'bin-controls', 'plot-mode', 'source-filter', 'legend', 'plot-caption', 'plot-extra',
     'grid-scroll', 'inner', 'ruler', 'rows', 'inspector', 'link-panel', 'tape-panel', 'setup-dialog',
-    'export-dialog', 'toast-region'].forEach(function (id) { els[id] = document.getElementById(id); });
+    'pairing-dialog', 'export-dialog', 'toast-region'].forEach(function (id) { els[id] = document.getElementById(id); });
   document.body.className = 'mobile-build';
 
   var state = {
@@ -32,7 +32,8 @@
     visible: new Set(),
     knownSources: new Set(),
     selected: null,
-    setup: { choice: null, selected: new Set() }
+    setup: { choice: null, selected: new Set() },
+    pairing: { invite: null, deadline: 0, expiresUs: null, expiring: false, timer: null }
   };
 
   function esc(value) {
@@ -198,6 +199,7 @@
     renderInspector(view);
     renderLinkPanel();
     renderTapePanel();
+    if (els['pairing-dialog'] && els['pairing-dialog'].open) renderPairing();
   }
 
   function renderTopbar() {
@@ -210,6 +212,10 @@
       '<span class="status-pill ' + (enabled ? '' : 'off') + '"><span class="dot"></span>' + enabled + ' source' + (enabled === 1 ? '' : 's') + ' enabled</span>',
       '<span class="status-pill off"><span class="dot"></span>' + esc(platform) + ' &middot; ' + esc(state.api.edition || 'personal') + ' build</span>'
     ];
+    var lan = state.api.lan_share || {};
+    var pairs = state.api.pairs || [];
+    if (lan.active) pills.push('<span class="status-pill warn"><span class="dot"></span>LAN sharing active</span>');
+    if (pairs.length) pills.push('<span class="status-pill"><span class="dot"></span>' + pairs.length + ' paired device' + (pairs.length === 1 ? '' : 's') + '</span>');
     els['topbar-status'].innerHTML = pills.join('');
   }
 
@@ -326,7 +332,7 @@
         }).join('; ');
         var kind = entries[0].obs.evidence_kind === 'direct_input' ? 'Explicit in-app timestamp; foreground-only, not device-wide input coverage.' : 'Sparse indirect history proxy; not continuous use, not monitored quiet and not proof of attention.';
         var chip = entries[0].obs.evidence_kind === 'direct_input' ? 'direct' : 'indirect';
-        rows += '<div class="insp-row"><span class="insp-mark bg-role-' + sourceRole(s.source_id) + '"></span><div><div class="insp-src">' + esc(s.label) + ' <small>' + esc(entries[0].obs.evidence_kind) + '</small></div><div class="insp-detail"><b>' + entries.length + ' timestamp' + (entries.length === 1 ? '' : 's') + ' in this bin.</b> ' + kind + '</div><div class="bin-times">' + esc(times) + '</div></div><span class="chip ochre">' + chip + '</span></div>';
+        rows += '<div class="insp-row"><span class="insp-mark bg-role-' + sourceRole(s.source_id) + '"></span><div><div class="insp-src">' + esc(s.label) + ' <small>' + esc(entries[0].obs.evidence_kind) + ' &middot; ' + esc(entries[0].obs.device_id) + '</small></div><div class="insp-detail"><b>' + entries.length + ' timestamp' + (entries.length === 1 ? '' : 's') + ' in this bin.</b> ' + kind + '</div><div class="bin-times">' + esc(times) + '</div></div><span class="chip ochre">' + chip + '</span></div>';
       });
       if (!rows) rows = '<div class="insp-row"><span class="insp-mark"></span><div><div class="insp-src">Unavailable <small>no stored timestamp</small></div><div class="insp-detail"><b>No evidence recorded in this bin.</b> Missing evidence is unavailable, not monitored quiet and not zero use.</div></div><span class="chip ghost">Unavailable</span></div>';
     }
@@ -361,7 +367,7 @@
         '<div class="device-actions"><span class="source-consent ' + esc(s.consent || 'off') + '">' + esc(CONSENT_LABEL[s.consent] || s.consent || 'off') + '</span>' + action + '</div></div>';
     }).join('') : '<div class="link-empty"><p>No mobile observation sources are registered by this native client.</p></div>';
     els['link-panel'].innerHTML = '<div class="panel-head"><div><div class="panel-kicker">Record &amp; sources</div><h2 class="panel-title">One person&rsquo;s on-device record</h2></div></div>' + rows +
-      '<div class="inspector-foot">Sole-user scope: shared or family devices cannot be attributed to one person here. Pausing or stopping collection never deletes stored timestamps. Android Usage Access and foreground refresh only; no background service is started by this client.</div>';
+      '<div class="inspector-foot">Sole-user scope: shared or family devices cannot be attributed to one person here. Pausing or stopping collection never deletes stored timestamps. Android Usage Access and foreground refresh only; no background service is started by this client. Encrypted LAN sharing is off until explicitly enabled for a session.</div>';
   }
 
   function renderTapePanel() {
@@ -386,11 +392,72 @@
       ['package names', 'class names', 'event extras', 'titles', 'URLs', 'page content', 'key values', 'cursor positions', 'application identities'].map(function (f) { return '<span class="field-chip never">' + esc(f) + '</span>'; }).join('') + '</span></div>';
   }
 
+  function startPairingCountdown() {
+    if (state.pairing.timer) return;
+    state.pairing.timer = window.setInterval(function () {
+      if (!els['pairing-dialog'] || !els['pairing-dialog'].open) return;
+      var lan = state.api && state.api.lan_share;
+      if (!lan || !lan.active) return;
+      var left = Math.max(0, Math.ceil((state.pairing.deadline - Date.now()) / 1000));
+      var node = document.getElementById('lan-countdown');
+      if (node) node.textContent = String(left);
+      if (left === 0 && !state.pairing.expiring) {
+        state.pairing.expiring = true;
+        state.pairing.invite = null;
+        loadState().then(function () {
+          state.pairing.expiring = false;
+          if (els['pairing-dialog'].open) renderPairing();
+        }).catch(function (err) {
+          state.pairing.expiring = false;
+          toast(err && err.message ? err.message : String(err));
+        });
+      }
+    }, 1000);
+  }
+
+  function renderPairing() {
+    if (!state.api) return;
+    var lan = state.api.lan_share || { active: false, hosts: [] };
+    var pairs = state.api.pairs || [];
+    var pairing = state.api.pairing || {};
+    var lanHtml = '';
+    if (lan.active) {
+      if (state.pairing.expiresUs !== lan.expires_utc_us) {
+        state.pairing.expiresUs = lan.expires_utc_us;
+        state.pairing.deadline = Date.now() + Math.max(0, Number(lan.remaining_seconds || 0)) * 1000;
+      }
+      var remaining = Math.max(0, Math.ceil((state.pairing.deadline - Date.now()) / 1000));
+      lanHtml = '<div class="setup-capability"><h4>Local-network sharing active &middot; encrypted transport</h4><p><strong>' + esc(lan.base_url) + '</strong> is the active LAN pairing URL for this session. Expires in <span id="lan-countdown">' + esc(remaining) + '</span> s or when you Stop sharing. ' + esc(lan.security || '') + '. <button type="button" class="btn ghost small" id="lan-disable">Stop sharing</button></p><p class="source-capability">' + esc(lan.firewall_guidance || '') + '</p></div>';
+      startPairingCountdown();
+    } else {
+      var hostOpts = (lan.hosts || []).map(function (h) { return '<option value="' + esc(h) + '">' + esc(h) + '</option>'; }).join('');
+      lanHtml = '<div class="setup-capability"><h4>Local-network sharing is off &middot; local-only</h4><p>No LAN listener is active. Enable a per-session listener on one private LAN interface to pair and sync with another device over authenticated encrypted transport. ' + esc(lan.security || '') + '</p>' +
+        ((lan.hosts && lan.hosts.length) ? '<div class="live-controls"><label class="tool-label" for="lan-host">LAN interface</label><select class="input" id="lan-host">' + hostOpts + '</select><button type="button" class="btn accent small" id="lan-enable">Enable LAN sharing for 30 min</button><span class="chip ghost">Explicit opt-in</span></div>' : '<p class="source-capability">No private local-network interface was discovered on this device.</p>') + '</div>';
+    }
+    var invite = state.pairing.invite;
+    var inviteHtml = invite
+      ? '<div class="pair-host-top"><div class="qr-box">' + invite.qr_svg + '</div><div class="invite-facts"><div class="fact-line"><span class="k">Manual URL</span><span class="v"><strong>' + esc(invite.url) + '</strong></span></div><div class="fact-line"><span class="k">Short code &middot; single use &middot; expires in 5 minutes</span><span class="v"><strong>' + esc(invite.code) + '</strong></span></div><div class="fact-line"><span class="k">Transport</span><span class="v">Encrypted local-network transport &middot; ' + esc(invite.security || '') + '</span></div><div class="fact-line"><span class="k">QR payload</span><span class="v">' + esc(invite.payload) + '</span></div></div></div><p class="source-capability">The offline QR and URL/code are shown for manual entry on another WebActogram device; no camera scanner is available in this mobile or desktop client. The code is single-use and stored hashed on this device.</p>'
+      : '<p class="panel-note">No active invite. Creating one is an explicit pairing action; it shows a local offline QR, URL and short-lived single-use code. No external service is contacted.</p>';
+    var pairRows = pairs.length ? pairs.map(function (pair) {
+      var last = pair.last_sync_utc_ms ? isoUtc(pair.last_sync_utc_ms) : 'never';
+      return '<div class="device-row"><span class="device-dot coral"></span><div><div class="device-name">' + esc(pair.peer_label) + '<small>' + esc(pair.peer_device_id) + '</small></div><div class="device-sub">Pair ' + esc(pair.pair_id) + ' &middot; sync status: <b>' + esc(pair.last_sync_status || 'not synced yet') + '</b> &middot; last sync ' + esc(last) + ' &middot; imported ' + esc(pair.last_imported) + ' &middot; exported ' + esc(pair.last_exported) + '<br>Peer URL ' + esc(pair.peer_base_url) + '</div></div><div class="device-actions"><button type="button" class="btn accent small" data-sync-now="' + esc(pair.pair_id) + '">Sync now</button></div></div>';
+    }).join('') : '<p class="panel-note">No paired devices yet. Create an invite here, enable LAN sharing on the other instance and enter this URL and short code there, or join an invite created by another device.</p>';
+    var deviceRows = (state.api.paired_devices || []).map(function (d) {
+      return '<div class="device-row"><span class="device-dot ' + (d.local ? 'teal' : 'coral') + '"></span><div><div class="device-name">' + esc(d.device_id) + (d.local ? ' (this device)' : ' (paired)') + '</div><div class="device-sub">' + esc(d.observation_count || 0) + ' timestamps retained &middot; ' + esc(d.live_tick_count || 0) + ' live ticks</div></div></div>';
+    }).join('');
+    els['pairing-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Explicit opt-in pairing &middot; encrypted LAN</div><h2 class="modal-title">Pair &amp; sync</h2><p class="modal-sub">Pair this device with another WebActogram instance over the same trusted private local network. Sharing is off until you enable it for a bounded session; every connection uses an ephemeral X25519 handshake and ChaCha20 + HMAC-SHA256 authenticated encryption, with no external service or plaintext LAN transport.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close pairing">&times;</button></div>' +
+      '<div class="modal-body"><p class="panel-note pair-note">This device: <strong>' + esc(state.api.device_id) + '</strong> &middot; ' + esc(pairing.transport_security || 'LAN sharing off') + '</p>' + lanHtml +
+      '<div class="pair-grid"><div class="pair-col host"><div class="pair-col-kicker"><span class="step-no">Host / either direction</span><span class="chip teal">Local QR + URL + code</span></div><h3>Invite a device</h3><button type="button" class="btn accent small" id="pair-create">Create local invite</button>' + inviteHtml + '</div>' +
+      '<div class="pair-col peer"><div class="pair-col-kicker"><span class="step-no">Join an invite</span><span class="chip ghost">Manual URL + short code</span></div><h3>Pair and sync now</h3><label class="tool-label" for="pair-url">Inviter URL (active wa-lan:// URL)</label><input class="date-input pair-input" id="pair-url" type="text" placeholder="wa-lan://192.168.1.10:PORT" autocomplete="off"><label class="tool-label" for="pair-code">Short code</label><input class="date-input pair-input" id="pair-code" type="text" placeholder="16-character code" autocomplete="off"><div class="live-controls"><button type="button" class="btn primary small" id="pair-join">Pair and sync</button><span class="chip ghost">Explicit action required</span></div><p class="source-capability">Both devices must enable LAN sharing and be on the same trusted local network. Only allowlisted timestamps, live sampling runs, cadence, observed offsets and pseudonymous device provenance are exchanged. Unpaired, malformed, stale and replayed requests are rejected; gaps and per-device overlap are preserved, never labeled simultaneous.</p></div></div>' +
+      '<h3 class="setup-h2 pair-devices-title">Paired devices</h3><div class="device-list">' + pairRows + '</div><h3 class="setup-h2 pair-devices-title">Device provenance</h3><div class="device-list">' + deviceRows + '</div></div>' +
+      '<div class="modal-foot"><div class="note">Local data remains usable offline and is never deleted by pairing or a failed sync; retry Sync now after the peer returns without re-pairing. No background service or automatic sharing runs.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Close</button></div></div></div>';
+  }
+
   function openDialog(dialog) { if (!dialog.open) dialog.showModal(); }
   function closeDialog(dialog) { if (dialog.open) dialog.close(); }
 
   function renderSetup() {
-    var s = state.setup; var sources = state.api.sources || [];
+    var s = state.setup; var sources = (state.api.sources || []).filter(function (src) { return src.consent !== 'synced'; });
     var sourceRows = sources.length ? sources.map(function (src) {
       var enabled = src.consent === 'enabled'; var checked = enabled || s.selected.has(src.source_id);
       return '<label class="setup-source-row"><input type="checkbox" data-setup-source="' + esc(src.source_id) + '"' + (checked ? ' checked' : '') + (enabled ? ' disabled' : '') + '><span><strong>' + esc(src.label) + '</strong><span class="source-consent ' + esc(src.consent) + '">' + esc(CONSENT_LABEL[src.consent] || src.consent) + '</span><span class="source-capability">' + esc(src.capability_note) + '</span></span></label>';
@@ -403,13 +470,13 @@
       '<button type="button" class="choice-card" data-setup-choice="shared" aria-pressed="' + (shared ? 'true' : 'false') + '"><strong><span class="radio"></span>Shared or family device</strong><span>More than one person uses this device; activity cannot be attributed to one person.</span></button></div>' +
       (shared ? '<div class="setup-refusal"><strong>Collection refused for shared or family devices.</strong> Pooling their activity under one person would fabricate attribution and violate the privacy boundary. No source can be enabled from this choice.</div>' : '') +
       (sole ? '<h3 class="setup-h2">Choose sources to enable</h3><p class="setup-p">Each selected source exposes only timestamp evidence. No package names, class names, event extras, app identities, titles, URLs, page text, key values or cursor positions are selected, stored, logged, passed to JavaScript or exported.</p><div class="setup-source-list">' + sourceRows + '</div>' +
-        '<div class="setup-capability"><h4>Included in this ' + esc(platform) + ' client</h4><p>Offline R1a-styled observation graph with lanes, day/time display, bin inspection, evidence states, native local persistence, sole-user attestation, pause/stop, and full-history JSON/CSV observation exports plus current-view SVG/PNG graph exports. Android uses optional Usage Access USER_INTERACTION timestamps (sparse indirect evidence); iOS uses explicit foreground in-app timestamps only. Optional research/screening layers are later milestones. No simulated input, fake pairing or clinical claims are shipped in this client.</p></div>' : '') +
+        '<div class="setup-capability"><h4>Included in this ' + esc(platform) + ' client</h4><p>Offline R1a-styled observation graph with lanes, day/time display, bin inspection, evidence states, native local persistence, sole-user attestation, pause/stop, full-history JSON/CSV observation exports plus current-view SVG/PNG graph exports, and explicit session-only encrypted LAN pairing and sync over a private local network. Android uses optional Usage Access USER_INTERACTION timestamps (sparse indirect evidence); iOS uses explicit foreground in-app timestamps only. Optional research/screening layers are later milestones. Explicitly enabled encrypted LAN pairing and sync are shipped; no simulated input or clinical claims are shipped in this client.</p></div>' : '') +
       '</div><div class="modal-foot"><div class="note">WebActogram is not a medical device and does not diagnose, score or validate sleep. Missing periods and gaps are unavailable, not quiet.</div><div class="right"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button type="button" class="btn accent" id="setup-submit"' + (canSubmit ? '' : ' disabled') + '>Enable selected sources</button></div></div></div>';
   }
 
   function renderExport() {
     var h = state.api.history || {};
-    var fields = ['device_id', 'source_id', 'evidence_kind', 'timestamp_utc_ms', 'timestamp_utc', 'observed_offset_minutes', 'cadence_seconds', 'acquired_utc_ms'];
+    var fields = ['device_id', 'source_id', 'evidence_kind', 'timestamp_utc_ms', 'timestamp_utc_us', 'timestamp_utc', 'observed_offset_minutes', 'cadence_seconds', 'acquired_utc_ms'];
     els['export-dialog'].innerHTML = '<div class="modal-frame"><div class="modal-head"><div><div class="modal-kicker">Local export &middot; full history</div><h2 class="modal-title">Export stored observations</h2><p class="modal-sub">JSON and CSV always include every stored observation. SVG and PNG graph exports show the current derived view only. Fields are allowlisted: no package/class identities, titles, URLs, content, keys, cursor positions or profile paths can appear.</p></div><button type="button" class="modal-close" data-close-dialog aria-label="Close export">&times;</button></div>' +
       '<div class="modal-body"><p class="panel-note">Stored observations: <strong>' + esc(h.observation_count || 0) + '</strong>. Exported record count: <strong>' + esc(h.observation_count || 0) + '</strong> (full store).</p><div class="export-fields">' + fields.map(function (f) { return '<span class="field-chip">' + esc(f) + '</span>'; }).join('') + '</div>' +
       '<p class="panel-note">Exports are generated locally into this app&rsquo;s documents area and are never uploaded or shared automatically.</p>' +
@@ -519,8 +586,56 @@
       var target = e.target.closest ? e.target.closest('button, [data-close-dialog]') : null;
       if (!target) return;
       if (target.hasAttribute('data-close-dialog')) { var dlg = target.closest('dialog'); if (dlg) closeDialog(dlg); return; }
+      if (target.id === 'btn-pairing') { state.pairing.invite = null; renderPairing(); openDialog(els['pairing-dialog']); return; }
       if (target.id === 'btn-setup' || target.hasAttribute('data-setup-open')) { state.setup = { choice: null, selected: new Set() }; renderSetup(); openDialog(els['setup-dialog']); return; }
       if (target.id === 'btn-export') { renderExport(); openDialog(els['export-dialog']); return; }
+      if (target.id === 'lan-enable') {
+        var hostEl = document.getElementById('lan-host');
+        var chosenHost = hostEl ? hostEl.value : '';
+        bridge('enableLanShare', chosenHost, '1800').then(function () {
+          state.pairing.invite = null;
+          toast('Local-network sharing enabled for 30 minutes; Stop sharing closes the listener immediately.');
+          return reloadAll();
+        }).catch(function (err) { toast(err.message || String(err)); });
+        return;
+      }
+      if (target.id === 'lan-disable') {
+        bridge('disableLanShare').then(function () {
+          state.pairing.invite = null;
+          toast('Local-network sharing stopped; the LAN listener is closed.');
+          return reloadAll();
+        }).catch(function (err) { toast(err.message || String(err)); });
+        return;
+      }
+      if (target.id === 'pair-create') {
+        bridge('createPairInvite').then(function (invite) {
+          state.pairing.invite = invite;
+          renderPairing();
+          toast('Local invite created; code is single-use and expires in 5 minutes.');
+        }).catch(function (err) { toast(err.message || String(err)); });
+        return;
+      }
+      if (target.id === 'pair-join') {
+        var inviterUrl = (document.getElementById('pair-url') || {}).value || '';
+        var inviteCode = (document.getElementById('pair-code') || {}).value || '';
+        if (!inviterUrl.trim() || !inviteCode.trim()) { toast('Inviter URL and short code are required.'); return; }
+        bridge('joinPairInvite', inviterUrl.trim(), inviteCode.trim()).then(function (result) {
+          state.pairing.invite = null;
+          var sync = result && result.sync && result.sync.results && result.sync.results[0];
+          toast('Pairing complete' + (sync ? ': sync ' + sync.status + ', imported ' + (sync.imported || 0) : '') + '.');
+          return reloadAll();
+        }).catch(function (err) { toast(err.message || String(err)); });
+        return;
+      }
+      if (target.hasAttribute('data-sync-now')) {
+        var syncPairId = target.getAttribute('data-sync-now');
+        bridge('syncNow', syncPairId).then(function (result) {
+          var item = result && result.results && result.results[0];
+          toast(item ? ('Sync with ' + item.peer_label + ': ' + item.status + (item.status === 'ok' ? ', imported ' + (item.imported || 0) : '') + '.') : 'No paired device to sync.');
+          return reloadAll();
+        }).catch(function (err) { toast(err.message || String(err)); });
+        return;
+      }
       if (target.id === 'btn-refresh') { refreshAll(); return; }
       if (target.id === 'open-usage-settings') { bridge('openUsageAccessSettings').then(function () { toast('Opened Android Usage Access settings. Grant access for this app, then return and Refresh.'); }).catch(function (err) { toast(err.message || String(err)); }); return; }
       if (target.id === 'refresh-usage') { refreshAll(); return; }

@@ -2,6 +2,7 @@
     package="__APPLICATION_ID__">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="__APP_LABEL__"
         android:debuggable="true"

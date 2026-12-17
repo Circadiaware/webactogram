@@ -22,6 +22,8 @@
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Pair and sync timestamp-only WebActogram observations with another WebActogram device over a trusted private local network only after you enable LAN sharing.</string>
     <key>WebActogramEdition</key>
     <string>participant</string>
     <key>WebActogramWebFolder</key>

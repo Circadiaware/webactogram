@@ -38,6 +38,6 @@ public final class ObservationContract {
     }
 
     public static String csvHeader() {
-        return "device_id,source_id,evidence_kind,timestamp_utc,timestamp_utc_ms,observed_offset_minutes,cadence_seconds,acquired_utc_ms";
+        return "device_id,source_id,evidence_kind,timestamp_utc,timestamp_utc_ms,timestamp_utc_us,observed_offset_minutes,cadence_seconds,acquired_utc_ms";
     }
 }

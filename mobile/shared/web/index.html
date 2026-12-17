@@ -18,6 +18,7 @@
     </div>
     <div class="topbar-status" id="topbar-status" aria-live="polite"></div>
     <div class="topbar-actions">
+      <button type="button" class="btn ghost" id="btn-pairing">Pair &amp; sync</button>
       <button type="button" class="btn ghost" id="btn-setup">First-use setup</button>
       <button type="button" class="btn primary" id="btn-refresh">Refresh</button>
       <button type="button" class="btn ghost" id="btn-export">Export</button>
@@ -91,6 +92,7 @@
 </div>
 
 <dialog class="modal" id="setup-dialog" aria-label="First-use setup"></dialog>
+<dialog class="modal" id="pairing-dialog" aria-label="Encrypted LAN pairing and sync"></dialog>
 <dialog class="modal" id="export-dialog" aria-label="Export from this device"></dialog>
 <div class="toast-region" id="toast-region" aria-live="polite"></div>
 <script src="app.js"></script>

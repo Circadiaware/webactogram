@@ -27,7 +27,7 @@ public final class ObservationContractTest {
         check(ObservationContract.sanitizeExportFilename("../escape.json") == null, "path traversal export filename rejected");
         check(ObservationContract.sanitizeExportFilename("graph.exe") == null, "unsupported export extension rejected");
         check(ObservationContract.sanitizeExportFilename(null) == null, "null export filename rejected");
-        check(ObservationContract.csvHeader().equals("device_id,source_id,evidence_kind,timestamp_utc,timestamp_utc_ms,observed_offset_minutes,cadence_seconds,acquired_utc_ms"), "CSV header is timestamp-only allowlist");
+        check(ObservationContract.csvHeader().equals("device_id,source_id,evidence_kind,timestamp_utc,timestamp_utc_ms,timestamp_utc_us,observed_offset_minutes,cadence_seconds,acquired_utc_ms"), "CSV header is timestamp-only allowlist");
         check("android:usage:user_interaction".equals(ObservationContract.ANDROID_USAGE_SOURCE), "Android source id is stable and package-free");
         System.out.println("CHECKS " + checks);
     }

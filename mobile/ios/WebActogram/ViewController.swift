@@ -52,6 +52,7 @@ final class ViewController: UIViewController, WKNavigationDelegate {
     }
 
     deinit {
+        bridge?.shutdown()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "webactogram")
     }
 }
