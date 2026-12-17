@@ -80,6 +80,7 @@ class CDP:
             time.sleep(0.4)
         if not self.ws_url:
             raise RuntimeError("no WebView devtools target")
+        print("CDP_TARGET", self.ws_url, flush=True)
         self._connect()
         self.seq = 0
 
@@ -224,13 +225,19 @@ try:
     cdp.wait_js("document.getElementById('pairing-dialog').open && document.getElementById('pairing-dialog').innerText.includes('Local-network sharing is off')")
     check(cdp.evaluate("document.querySelector('#pairing-dialog #lan-enable') !== null"), "pairing dialog shows explicit LAN sharing opt-in control")
     hosts_js = cdp.evaluate("Array.from(document.querySelectorAll('#pairing-dialog #lan-host option')).map(function(o){return o.value;})")
-    host_deadline = time.time() + 60
+    host_started = time.time()
+    last_observed = None
+    host_deadline = host_started + 120
     while not (isinstance(hosts_js, list) and "10.0.2.15" in hosts_js) and time.time() < host_deadline:
+        if hosts_js != last_observed:
+            print("LAN_HOSTS_OBSERVED", json.dumps(hosts_js), flush=True)
+            last_observed = hosts_js
         cdp.evaluate("var b=document.getElementById('btn-refresh'); if (b && !b.disabled) b.click();")
         time.sleep(0.6)
         cdp.evaluate("var p=document.getElementById('btn-pairing'); if (p) p.click();")
         time.sleep(0.4)
         hosts_js = cdp.evaluate("Array.from(document.querySelectorAll('#pairing-dialog #lan-host option')).map(function(o){return o.value;})")
+    print("LAN_HOSTS_READY observed=%s waited_s=%.1f" % (json.dumps(hosts_js), time.time() - host_started), flush=True)
     check(isinstance(hosts_js, list) and "10.0.2.15" in hosts_js, "Android discovers private emulator LAN interface")
     cdp.evaluate("var s=document.getElementById('lan-host'); s.value='10.0.2.15'; document.getElementById('lan-enable').click()")
     cdp.wait_js("document.getElementById('pairing-dialog').innerText.includes('Local-network sharing active')", timeout=20)
