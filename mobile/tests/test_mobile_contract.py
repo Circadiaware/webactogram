@@ -148,8 +148,9 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     assert "abs(now - timestampUs)" not in lan_service_swift
     assert "func ensureSyncedSource" not in lan_service_swift
     observation_store_swift = (ios / "ObservationStore.swift").read_text(encoding="utf-8")
-    for token in ("accessLock.lock()", "timestampUtcUs", "live_runs", "data.liveRuns", "synced source is read-only", "origin_source_id", "remoteGroups", 'source.consent != "synced"', "func uiSourceKey(deviceId:", "uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId)"):
+    for token in ("accessLock.lock()", "timestampUtcUs", "live_runs", "data.liveRuns", "synced source is read-only", "origin_source_id", "remoteGroups", 'source.consent != "synced"', "func uiSourceKey(deviceId:", "uiSourceKey(deviceId: o.deviceId, sourceId: o.sourceId)", "func orNull<T>"):
         assert token in observation_store_swift, token
+    assert "private func orNull" not in observation_store_swift
     bridge_swift = (ios / "NativeBridge.swift").read_text(encoding="utf-8")
     assert "lanQueue.async" in bridge_swift
     for swift_lan_text in (lan_crypto_swift, lan_service_swift):

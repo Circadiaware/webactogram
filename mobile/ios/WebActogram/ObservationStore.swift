@@ -124,7 +124,7 @@ final class ObservationStore {
         return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
     }
 
-    private func orNull<T>(_ value: T?) -> Any {
+    func orNull<T>(_ value: T?) -> Any {
         if let present = value { return present }
         return NSNull()
     }
