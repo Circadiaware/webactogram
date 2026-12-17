@@ -44,8 +44,6 @@ Platform responsibilities and honest limits:
 
 SQLite database in a per-user data directory (override with `WEBACTOGRAM_DATA_DIR` or `--data-dir`), offline, no network. Tables: `meta` (schema version, pseudonymous device id), `sources` (consent enabled/paused, status, error category, cadence/evidence metadata, last acquisition time), `observations` (immutable allowlisted timestamp rows with unique natural key per device/source/evidence/timestamp), `coverage` (source coverage intervals by evidence state), `audit_events` (categorical acquisition summaries only). SQLite triggers reject update/delete of observations. All eligible timestamps are retained with no retention cap or view-driven deletion.
 
-Manual imports accept UTC ISO-8601 timestamp-only JSON/CSV fixtures/files; any extra columns are ignored structurally, and sentinel content tests verify no leak.
-
 ### Refined mobile capability notes (relayed read-only tooling check, 2026-12-16)
 
 These are interface assumptions to verify again when implementing mobile adapters; they are not shipped capabilities in M1a.
@@ -116,7 +114,9 @@ A local-only HTTP server on `127.0.0.1` with an ephemeral port and per-run token
 - Verification: desktop suite 122 passed, 1 skipped (POSIX chmod direct test on Windows; all existing 118 tests still pass); mobile static/contract suite 7 passed; pure-JVM Android contract 17 checks; desktop exe rebuilt with PyInstaller and 10 synthetic smoke checks passed including fragment-token launch and explicit LAN enable/stop; Android debug APKs rebuilt at version 0.10.1: personal 53,981 bytes SHA-256 `e1c71f1950c8b0428453f6df3ec27ba12314f213f43d7c9963587498d729fc99`, participant 53,981 bytes SHA-256 `66bcd98d31aad3f7ac83ed9dc4a8d756741281e3d3ade74758518a9d121424ad` (runtime evidence was captured on the immediately preceding debug build with the same source/manifest fix at versionName 0.10.0; final 0.10.1 APKs rebuilt and statically verified, not re-run on device). Synthetic storage and privacy checks remain; no real device/history/profile/input data used.
 - Remaining limits: mid-batch interruption/retry is idempotent by design and tested via repeated/offline retries, but a fault injected mid-LAN-page is not separately simulated; actual Android Usage Access USER_INTERACTION event ingestion on device is still unverified (query path executed, 0 events); mobile LAN sync remains unimplemented with no mobile network permission; iOS Swift/Xcode build and runtime remain uncompiled/unverified (static checks only); custom crypto protocol remains a pre-release security-review gate; debug APKs are not release-signed and debug builds are debuggable by design. Temporary emulator/AVD and QA artifacts remain outside the repository.
 
-## Active queue and budget
+## Historical P1a queue and budget (historical context; current status below)
+
+Historical P1a context only, retained for receipt fidelity; it is not the current queue or active budget. Current status (2026-12-17) is recorded in the Phase B and Phase A checkpoints below: desktop and native Android encrypted LAN pairing/sync are accepted, release hardening and versioning are tracked on `chore/release-hardening`, manual JSON/CSV import was removed from the accepted contract by owner decision on 2026-12-17, and later research/screening remains separate and unauthorized.
 
 P1 budget is 165 active minutes total, checkpoint at first meaningful proof or 24 active minutes. Checkpoint P1a reached the first meaningful proof and is handed back. Remaining budget will be charged by the lead from cumulative P1 usage; no self-renewal. No production push, merge, release, tag, dependency install, real profile access or physical device operation.
 
