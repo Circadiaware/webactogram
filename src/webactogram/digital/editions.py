@@ -18,8 +18,8 @@ FORBIDDEN_PARTICIPANT_PATTERN = re.compile(
 
 PARTICIPANT_JS_REPLACEMENTS = (
     (
-        "Mobile editions, Android Usage Access and iOS report-extension adapters, a foreground-launched background service option, and optional personal-only research/screening layers are later milestones.",
-        "Mobile editions, Android Usage Access and iOS report-extension adapters and a foreground-launched background service option are later milestones.",
+        "Optional personal-only research/screening layers remain separate later milestones, not shipped or validated.",
+        "Optional additional personal-only modules remain separate later milestones, not shipped or validated.",
     ),
     (
         "WebActogram is not a medical device and does not diagnose, score or validate sleep. Missing browser periods and live sampling gaps are unavailable, not quiet.",

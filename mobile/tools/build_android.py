@@ -1,6 +1,6 @@
 """Deterministic offline Android build using only installed JDK 21 and Android SDK build-tools (no Gradle/downloads).
 
-Builds signed debug APKs for separate personal and participant editions, embeds only the generated local WebView assets, verifies signatures and computes SHA-256 hashes.
+Builds signed debug APKs and operator-keystore non-debuggable release APKs for separate personal and participant editions, embeds only the generated local WebView assets, verifies signatures and computes SHA-256 hashes. Release passwords are read from files passed to apksigner; no release secret is hard-coded or printed.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from build_mobile_editions import build_mobile_edition, FORBIDDEN_PARTICIPANT_PA
 
 ANDROID_SRC = ROOT / "mobile" / "android"
 PACKAGE = "org.webactogram.mobile"
-VERSION_NAME = "0.10.4"
+VERSION_NAME = "0.11.4"
 
 
 def find_jdk(explicit=None):
@@ -123,21 +123,27 @@ def run_command(command, cwd=None, timeout=120):
     return result
 
 
-def build_edition(edition, sdk, jdk, platform, build_tools):
-    work = ROOT / "build" / "mobile" / "android" / edition
+def build_edition(edition, sdk, jdk, platform, build_tools, release=False, release_signing=None):
+    variant = "release" if release else "debug"
+    work = ROOT / "build" / "mobile" / "android" / (edition + "-release" if release else edition)
     assets_root = work / "assets"
     assets_web = assets_root / "web"
     build_mobile_edition(edition, assets_web)
     generated = ROOT / "build" / "mobile" / "android" / "generated" / PACKAGE.replace(".", "/")
     generated.mkdir(parents=True, exist_ok=True)
+    debug_value = "false" if release else "true"
     (generated / "BuildConfig.java").write_text(
-        "package {};\npublic final class BuildConfig {{\n    public static final String EDITION = \"{}\";\n    public static final String VERSION_NAME = \"{}\";\n    public static final boolean DEBUG = true;\n}}\n".format(PACKAGE, edition, VERSION_NAME),
+        "package {};\npublic final class BuildConfig {{\n    public static final String EDITION = \"{}\";\n    public static final String VERSION_NAME = \"{}\";\n    public static final boolean DEBUG = {};\n}}\n".format(PACKAGE, edition, VERSION_NAME, debug_value),
         encoding="utf-8",
     )
     manifest_template = (ANDROID_SRC / "AndroidManifest.xml").read_text(encoding="utf-8")
     application_id = "org.webactogram.digital.personal" if edition == "personal" else "org.webactogram.digital.participant"
     app_label = "WebActogram" if edition == "personal" else "WebActogram Participant"
     manifest = manifest_template.replace("__APPLICATION_ID__", application_id).replace("__APP_LABEL__", app_label)
+    if release:
+        if 'android:debuggable="true"' not in manifest:
+            raise SystemExit("release manifest template must declare debuggable before override")
+        manifest = manifest.replace('android:debuggable="true"', 'android:debuggable="false"')
     manifest_path = work / "AndroidManifest.xml"
     manifest_path.write_text(manifest, encoding="utf-8", newline="\n")
     classes = work / "classes"
@@ -175,19 +181,34 @@ def build_edition(edition, sdk, jdk, platform, build_tools):
         zout.writestr("classes.dex", dex_bytes)
     aligned = work / "aligned.apk"
     run_command([tool(build_tools, "zipalign"), "-f", "4", unaligned, aligned])
-    keystore = ROOT / "build" / "mobile" / "android" / "debug.keystore"
-    if not keystore.is_file():
-        run_command([
-            keytool, "-genkeypair", "-keystore", keystore, "-storepass", "android", "-keypass", "android",
-            "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
-            "-dname", "CN=WebActogram Debug,O=WebActogram,C=US",
-        ])
-    final_apk = work / ("WebActogram-{}-debug.apk".format(edition))
-    run_command([
-        tool(build_tools, "apksigner"), "sign",
-        "--ks", keystore, "--ks-pass", "pass:android", "--key-pass", "pass:android",
-        "--ks-key-alias", "androiddebugkey", "--out", final_apk, aligned,
-    ])
+    final_apk = work / ("WebActogram-{}-{}.apk".format(edition, variant))
+    if release:
+        if not release_signing:
+            raise SystemExit("release signing configuration is required")
+        keystore = Path(release_signing["keystore"])
+        pass_file = Path(release_signing["keystore_pass_file"])
+        key_pass_file = Path(release_signing["key_pass_file"])
+        alias = release_signing["key_alias"]
+        sign_command = [
+            tool(build_tools, "apksigner"), "sign",
+            "--ks", str(keystore), "--ks-pass", "file:" + str(pass_file),
+            "--key-pass", "file:" + str(key_pass_file),
+            "--ks-key-alias", alias, "--out", final_apk, aligned,
+        ]
+    else:
+        keystore = ROOT / "build" / "mobile" / "android" / "debug.keystore"
+        if not keystore.is_file():
+            run_command([
+                keytool, "-genkeypair", "-keystore", keystore, "-storepass", "android", "-keypass", "android",
+                "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+                "-dname", "CN=WebActogram Debug,O=WebActogram,C=US",
+            ])
+        sign_command = [
+            tool(build_tools, "apksigner"), "sign",
+            "--ks", str(keystore), "--ks-pass", "pass:android", "--key-pass", "pass:android",
+            "--ks-key-alias", "androiddebugkey", "--out", final_apk, aligned,
+        ]
+    run_command(sign_command)
     verify = run_command([tool(build_tools, "apksigner"), "verify", "--verbose", "--print-certs", final_apk])
     # Participant package check: every bundled web asset must be free of personal-only tokens.
     with zipfile.ZipFile(final_apk, "r") as apk:
@@ -203,6 +224,8 @@ def build_edition(edition, sdk, jdk, platform, build_tools):
     digest = hashlib.sha256(final_apk.read_bytes()).hexdigest()
     return {
         "edition": edition,
+        "variant": variant,
+        "debuggable": not release,
         "path": str(final_apk),
         "bytes": final_apk.stat().st_size,
         "sha256": digest,
@@ -215,12 +238,57 @@ def build_edition(edition, sdk, jdk, platform, build_tools):
     }
 
 
+def _release_value(cli_value, env_name):
+    if cli_value is not None and str(cli_value).strip():
+        return str(cli_value).strip()
+    value = os.environ.get(env_name, "").strip()
+    return value
+
+
+def _require_secret_file(path_text, option, env_name):
+    path = Path(path_text).expanduser().resolve()
+    if not path.is_file() or path.stat().st_size == 0:
+        raise SystemExit("{} (or {}) must point to an existing non-empty password file".format(option, env_name))
+    return str(path)
+
+
+def resolve_release_signing(args):
+    """Resolve operator keystore paths and alias for a release build without embedding secrets."""
+    keystore_text = _release_value(args.keystore, "WEBACTOGRAM_ANDROID_KEYSTORE")
+    if not keystore_text:
+        raise SystemExit("Release signing requires --keystore <path> or WEBACTOGRAM_ANDROID_KEYSTORE; no debug keystore fallback is allowed")
+    keystore = Path(keystore_text).expanduser().resolve()
+    if not keystore.is_file() or keystore.stat().st_size == 0:
+        raise SystemExit("Release keystore file not found or empty: {}".format(args.keystore or "WEBACTOGRAM_ANDROID_KEYSTORE"))
+    pass_text = _release_value(args.keystore_pass_file, "WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE")
+    if not pass_text:
+        raise SystemExit("Release signing requires --keystore-pass-file <path> or WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE")
+    pass_file = _require_secret_file(pass_text, "--keystore-pass-file", "WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE")
+    key_pass_text = _release_value(args.key_pass_file, "WEBACTOGRAM_ANDROID_KEY_PASSWORD_FILE")
+    key_pass_file = _require_secret_file(key_pass_text, "--key-pass-file", "WEBACTOGRAM_ANDROID_KEY_PASSWORD_FILE") if key_pass_text else pass_file
+    alias = _release_value(args.key_alias, "WEBACTOGRAM_ANDROID_KEY_ALIAS")
+    if not alias:
+        raise SystemExit("Release signing requires --key-alias <alias> or WEBACTOGRAM_ANDROID_KEY_ALIAS")
+    return {
+        "keystore": str(keystore),
+        "keystore_pass_file": pass_file,
+        "key_pass_file": key_pass_file,
+        "key_alias": alias,
+    }
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build offline signed debug APKs using installed JDK and Android SDK tools.")
+    parser = argparse.ArgumentParser(description="Build offline signed debug or operator-keystore release APKs using installed JDK and Android SDK tools.")
     parser.add_argument("--sdk", default=None)
     parser.add_argument("--jdk", default=None)
     parser.add_argument("--edition", choices=["personal", "participant", "both"], default="both")
+    parser.add_argument("--release", action="store_true", help="Build non-debuggable release APKs (requires operator-supplied keystore and password files)")
+    parser.add_argument("--keystore", default=None, help="Release keystore path (or WEBACTOGRAM_ANDROID_KEYSTORE)")
+    parser.add_argument("--keystore-pass-file", default=None, help="File containing keystore password (or WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE)")
+    parser.add_argument("--key-pass-file", default=None, help="Optional file containing key password (or WEBACTOGRAM_ANDROID_KEY_PASSWORD_FILE); defaults to keystore password file")
+    parser.add_argument("--key-alias", default=None, help="Release key alias (or WEBACTOGRAM_ANDROID_KEY_ALIAS)")
     args = parser.parse_args(argv)
+    release_signing = resolve_release_signing(args) if args.release else None
     sdk = find_sdk(args.sdk)
     jdk = find_jdk(args.jdk)
     platform = pick_platform(sdk)
@@ -228,11 +296,12 @@ def main(argv=None):
     editions = ["personal", "participant"] if args.edition == "both" else [args.edition]
     results = []
     for edition in editions:
-        info = build_edition(edition, sdk, jdk, platform, build_tools)
+        info = build_edition(edition, sdk, jdk, platform, build_tools, release=args.release, release_signing=release_signing)
         results.append(info)
         print("Built {} APK: {}".format(edition, info["path"]))
-        print("  bytes={} sha256={} package={} platform={} build-tools={}".format(info["bytes"], info["sha256"], info["applicationId"], info["platform"], info["build_tools"]))
-    (ROOT / "build" / "mobile" / "android" / "build-info.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        print("  variant={} debuggable={} bytes={} sha256={} package={} platform={} build-tools={}".format(info["variant"], info["debuggable"], info["bytes"], info["sha256"], info["applicationId"], info["platform"], info["build_tools"]))
+    info_name = "build-info-release.json" if args.release else "build-info.json"
+    (ROOT / "build" / "mobile" / "android" / info_name).write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     return 0
 
 

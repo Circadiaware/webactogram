@@ -27,7 +27,9 @@ From the repository root with an installed JDK 21 and Android SDK platform/build
 python mobile\tools\build_android.py
 ```
 
-The script discovers JDK/SDK from environment/standard locations (or `--jdk` / `--sdk`), generates personal/participant assets into `build/mobile/android/<edition>/assets/web`, compiles Java with `javac` (source/target 8), dexes with `d8.bat --release`, links resources/assets with `aapt2 link`, adds `classes.dex`, aligns with `zipalign`, generates an ephemeral debug keystore in `build/` with `keytool` (not committed), signs with `apksigner sign`, and verifies with `apksigner verify --verbose --print-certs`. Outputs go to `build/mobile/android/personal/WebActogram-personal-debug.apk` and `build/mobile/android/participant/WebActogram-participant-debug.apk`, with hashes in `build/mobile/android/build-info.json`.
+The script discovers JDK/SDK from environment/standard locations (or `--jdk` / `--sdk`), generates personal/participant assets into `build/mobile/android/<edition>/assets/web`, compiles Java with `javac` (source/target 8), dexes with `d8.bat --release`, links resources/assets with `aapt2 link`, adds `classes.dex`, aligns with `zipalign`, generates an ephemeral debug keystore in `build/` with `keytool` (not committed), signs with `apksigner sign`, and verifies with `apksigner verify --verbose --print-certs`. Debug outputs go to `build/mobile/android/personal/WebActogram-personal-debug.apk` and `build/mobile/android/participant/WebActogram-participant-debug.apk`, with hashes in `build/mobile/android/build-info.json`.
+
+Release builds are supported with `python mobile\tools\build_android.py --release`; they set `DEBUG=false` in generated `BuildConfig` and `android:debuggable="false"` in the generated manifest, and require an operator-supplied keystore. Pass paths through CLI options or environment variables: `--keystore` / `WEBACTOGRAM_ANDROID_KEYSTORE`, `--keystore-pass-file` / `WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE`, optional `--key-pass-file` / `WEBACTOGRAM_ANDROID_KEY_PASSWORD_FILE`, and `--key-alias` / `WEBACTOGRAM_ANDROID_KEY_ALIAS`. Password handling uses files whose paths are passed to `apksigner` (`file:`) rather than hard-coded or printed secrets. Release outputs go to `build/mobile/android/<edition>-release/WebActogram-<edition>-release.apk` with metadata in `build/mobile/android/build-info-release.json`. A disposable local test keystore created under ignored `build/` closes only technical build support and produces test-signed outputs that are not distribution-ready; production distribution still requires an operator-supplied production keystore and is not authorized by the repository.
 
 Inspect with the SDK build-tools directory (`<ANDROID_SDK>/build-tools/35.0.0/`):
 ```powershell
@@ -37,6 +39,8 @@ aapt2.exe dump badging build\mobile\android\participant\WebActogram-participant-
 ```
 
 Install on an Android 9+ (API 28) device or isolated emulator: `adb install -r <apk>`, launch **WebActogram**, complete First-use setup, then optionally open **Open Usage Access settings** and grant Usage Access to the app explicitly. Use only isolated synthetic app data for testing. Runtime evidence for the current LAN path is recorded in `docs/plans/digital-actogram-implementation.md`.
+
+The opt-in emulator runtime harness is `python mobile\tools\run_android_lan_e2e.py`; it requires a pre-booted, exclusively claimed read-only AVD with the current debug APK installed and `websocket-client` available in the execution Python (for example the installed Miniconda interpreter), allocates a unique fresh desktop store per run, and is not part of the fast pytest suite. Optional environment variables are `WA_E2E_WORKDIR`, `WA_E2E_SERIAL`, `WA_E2E_PACKAGE` and `ANDROID_SDK_ROOT`. The accepted 26-check E2E ran on Phase B tip `19260e0` before the Phase A copy/docs/build-only changes; it was not rerun for Phase A.
 
 Pure JVM contract tests (no Android framework/device):
 ```powershell
@@ -59,20 +63,20 @@ Implemented source behavior: WKWebView loads only the edition-specific bundled l
 | Capability | Android | iOS |
 | --- | --- | --- |
 | Offline R1a graph + bin inspection + evidence states | Implemented, compiled in APK; UI source tested with synthetic bridge only | Source implemented, uncompiled |
-| Native persistent timestamp-only store | SQLite (compiled, schema v2) | JSON file durable store in Application Support (uncompiled) |
+| Native persistent timestamp-only store | SQLite (compiled, schema v3) | JSON file durable store in Application Support (uncompiled) |
 | Sole-user attestation + consent paused/stop preserving history | Implemented (compiled) | Implemented in source (uncompiled) |
 | Device-wide OS history | Optional Usage Access `USER_INTERACTION` sparse indirect, foreground Refresh only | Not available/implemented; no claim |
 | Explicit foreground in-app timestamp | Not exposed | Implemented in source; user tap only |
 | Background collection / monitored quiet | Not implemented; labeled unavailable | Not implemented; labeled unavailable |
 | Local JSON/CSV/SVG/PNG exports | Implemented (compiled; bridge save) | Implemented in source (Documents) |
 | Personal/participant build-time artifacts | Separate signed debug APKs generated | Separate generated `Web` asset builds; source edition Info.plist |
-| Encrypted `wa-lan://` pairing/sync | Implemented and compiled; explicit LAN session, QR display/manual join, 24-check emulator↔desktop E2E passed (Android joining desktop invite) | Swift source parity present; uncompiled/unverified; no runtime claim |
+| Encrypted `wa-lan://` pairing/sync | Implemented and compiled; explicit LAN session, QR display/manual join, accepted 26-check current-APK emulator↔desktop E2E passed on Phase B tip `19260e0` with a unique fresh desktop store (Android joining desktop invite) | Swift source parity present; uncompiled/unverified; no runtime claim |
 | Real device/emulator runtime verification | Isolated AVD `wa-p1f-api34` read-only, synthetic data; no physical device | Not possible on Windows host |
 
 ## Missing verification and next steps
 
 - Android: actual Usage Access `USER_INTERACTION` event ingestion remains unverified on the emulator (0 events from synthetic taps); all pairing/sync runtime evidence uses synthetic app data. Desktop joining an Android invite and an independent two-host physical LAN remain unverified because host-to-emulator NAT routing to the guest private IP was not tested as a second E2E direction.
 - Android native test automation for `AndroidStore`/`NativeBridge`/`UsageAccessReader` beyond pure JVM crypto/contract checks remains opt-in emulator-gated via `mobile/tools/run_android_lan_e2e.py`; the final acceptance pass completed all 26 checks on the current rebuilt APK with a unique desktop store and clean emulator shutdown, closing Important I10. Real OS `USER_INTERACTION` ingestion, desktop-joining-Android/reverse pairing and independent two-host physical LAN remain unverified; iOS remains uncompiled here.
-- Release signing requires an operator-approved release keystore (debug keystore is build-local only; APK is debug-signed, console-labeled debug, not a release artifact).
-- Mobile LAN/security: no camera QR scanner is implemented (offline QR display plus manual URL/short code is the supported path); no background or automatic sharing runs; the custom X25519/ChaCha20+HMAC protocol remains under a pre-release security-review gate and has bounded review, not a formal proof. Real-device Android↔desktop sync, independent LAN host/firewall traversal and desktop-joining-Android E2E still need verification.
+- Debug builds are debug-signed and debuggable by design. The `--release` build path produces non-debuggable outputs but requires an operator-supplied keystore; local disposable test-keystore builds are test-signed and not distribution-ready. Production distribution requires an operator-supplied production keystore and is not authorized here; never commit keystores, passwords, build metadata or APK artifacts.
+- Mobile LAN/security: no camera QR scanner is implemented (offline QR display plus manual URL/short code is the supported path); no background or automatic sharing runs; the custom X25519/ChaCha20+HMAC protocol has had bounded desktop/mobile review and fixes with accepted Phase B evidence, but remains under a pre-release security-review gate and is not a formal external audit or proof, and Java X25519 remains variable-time BigInteger. Real-device Android↔desktop sync, independent LAN host/firewall traversal, desktop-joining-Android/reverse pairing and physical two-host E2E still need verification.
 - iOS: compile in Xcode, fix any Swift/Xcode project issues, add simulator tests, verify WKWebView local file loading and message bridge, verify local-network privacy prompt/listener/client on a Mac, and verify Info.plist/Files export behaviour. No signing profile or device build verified.
