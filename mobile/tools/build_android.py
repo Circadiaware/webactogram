@@ -24,7 +24,7 @@ from build_mobile_editions import build_mobile_edition, FORBIDDEN_PARTICIPANT_PA
 
 ANDROID_SRC = ROOT / "mobile" / "android"
 PACKAGE = "org.webactogram.mobile"
-VERSION_NAME = "0.10.4"
+VERSION_NAME = "0.11.4"
 
 
 def find_jdk(explicit=None):
