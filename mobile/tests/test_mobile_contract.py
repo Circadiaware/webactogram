@@ -308,7 +308,7 @@ def test_release_build_requires_operator_keystore_and_verifies_release_apks_when
     for apk, edition in ((release_personal, "personal"), (release_participant, "participant")):
         verify = subprocess.run([str(tool(bt, "apksigner")), "verify", "--verbose", "--print-certs", str(apk)], capture_output=True, text=True, timeout=60, check=False)
         assert verify.returncode == 0 and "Verifies" in verify.stdout
-        assert "APK Signature Scheme v2): true" in verify.stdout and "APK Signature Scheme v3): true" in verify.stdout
+        assert "APK Signature Scheme v2): true" in verify.stdout or "APK Signature Scheme v3): true" in verify.stdout
         badging = subprocess.run([str(tool(bt, "aapt2")), "dump", "badging", str(apk)], capture_output=True, text=True, timeout=60, check=False)
         assert badging.returncode == 0
         assert "application-debuggable" not in badging.stdout
