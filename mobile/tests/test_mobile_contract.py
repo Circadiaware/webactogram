@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import struct
 import subprocess
@@ -279,3 +280,55 @@ def test_built_apks_signature_manifest_assets_privacy_and_participant_omission()
     by_edition = {item["edition"]: item for item in info}
     for apk, edition in ((personal, "personal"), (participant, "participant")):
         assert hashlib.sha256(apk.read_bytes()).hexdigest() == by_edition[edition]["sha256"]
+
+
+def test_release_build_requires_operator_keystore_and_verifies_release_apks_when_built():
+    script = ROOT / "mobile" / "tools" / "build_android.py"
+    env = os.environ.copy()
+    for key in ("WEBACTOGRAM_ANDROID_KEYSTORE", "WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE", "WEBACTOGRAM_ANDROID_KEY_PASSWORD_FILE", "WEBACTOGRAM_ANDROID_KEY_ALIAS"):
+        env.pop(key, None)
+    denied = subprocess.run([sys.executable, str(script), "--release"], env=env, capture_output=True, text=True, timeout=30, check=False)
+    assert denied.returncode != 0
+    assert "keystore" in (denied.stdout + denied.stderr).lower() or "WEBACTOGRAM_ANDROID_KEYSTORE".lower() in (denied.stdout + denied.stderr).lower()
+    source = script.read_text(encoding="utf-8")
+    for token in ("--release", "WEBACTOGRAM_ANDROID_KEYSTORE", "WEBACTOGRAM_ANDROID_KEYSTORE_PASSWORD_FILE", "WEBACTOGRAM_ANDROID_KEY_PASSWORD_FILE", "WEBACTOGRAM_ANDROID_KEY_ALIAS", 'android:debuggable="false"', 'debug_value = "false" if release else "true"', '"file:" + str(pass_file)') :
+        assert token in source, token
+    assert "no debug keystore fallback is allowed" in source
+
+    from build_android import VERSION_NAME
+    android_root = ROOT / "build" / "mobile" / "android"
+    release_personal = android_root / "personal-release" / "WebActogram-personal-release.apk"
+    release_participant = android_root / "participant-release" / "WebActogram-participant-release.apk"
+    if not release_personal.is_file() or not release_participant.is_file():
+        pytest.skip("Release APK artifacts not built yet; run build_android.py --release with an operator/test keystore")
+    sdk = find_sdk()
+    bt = pick_build_tools(sdk)
+    info_path = android_root / "build-info-release.json"
+    info = {item["edition"]: item for item in json.loads(info_path.read_text(encoding="utf-8"))}
+    for apk, edition in ((release_personal, "personal"), (release_participant, "participant")):
+        verify = subprocess.run([str(tool(bt, "apksigner")), "verify", "--verbose", "--print-certs", str(apk)], capture_output=True, text=True, timeout=60, check=False)
+        assert verify.returncode == 0 and "Verifies" in verify.stdout
+        assert "APK Signature Scheme v2): true" in verify.stdout and "APK Signature Scheme v3): true" in verify.stdout
+        badging = subprocess.run([str(tool(bt, "aapt2")), "dump", "badging", str(apk)], capture_output=True, text=True, timeout=60, check=False)
+        assert badging.returncode == 0
+        assert "application-debuggable" not in badging.stdout
+        assert "org.webactogram.digital." + edition in badging.stdout
+        assert "versionName='" + VERSION_NAME + "'" in badging.stdout
+        assert hashlib.sha256(apk.read_bytes()).hexdigest() == info[edition]["sha256"]
+        assert info[edition]["variant"] == "release" and info[edition]["debuggable"] is False
+        raw = apk.read_bytes().decode("latin1")
+        for leaked in ("C:\\Users\\", "/home/", ".worktrees", "OPENCODE", "SENTINEL"):
+            assert leaked not in raw, (edition, leaked)
+        with zipfile.ZipFile(apk, "r") as z:
+            names = z.namelist()
+            assert "classes.dex" in names and "AndroidManifest.xml" in names
+            for name in names:
+                if name.startswith("assets/web/"):
+                    text = z.read(name).decode("utf-8")
+                    if edition == "participant":
+                        match = FORBIDDEN_PARTICIPANT_PATTERN.search(text)
+                        assert match is None, (name, match.group(0) if match else "")
+            if edition == "participant":
+                dex_text = z.read("classes.dex").decode("latin1")
+                match = FORBIDDEN_PARTICIPANT_PATTERN.search(dex_text)
+                assert match is None, ("classes.dex", match.group(0) if match else "")
