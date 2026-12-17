@@ -33,6 +33,10 @@ final class ObservationStore {
         var attestedAtUtcMs: Int64?
         var sources: [Source]
         var observations: [Observation]
+        var pairs: [PairRecord]? = nil
+        var invites: [InviteRecord]? = nil
+        var seenRequests: [SeenRequestRecord]? = nil
+        var liveRuns: [LiveRunRecord]? = nil
     }
 
     static let androidUsageSource = "android:usage:user_interaction"
@@ -40,7 +44,7 @@ final class ObservationStore {
     static let attestationVersion = "sole_user_v1"
     private let fileURL: URL
     private let exportDir: URL
-    private var data: StoreData
+    var data: StoreData
     private(set) var storageError: String?
 
     init() {
@@ -99,7 +103,7 @@ final class ObservationStore {
         ))
     }
 
-    private func save() throws {
+    func save() throws {
         if let storageError = storageError {
             throw NSError(domain: "WebActogram", code: 10, userInfo: [NSLocalizedDescriptionKey: storageError])
         }
@@ -250,7 +254,7 @@ final class ObservationStore {
                 "foregroundInAppCapture": true,
                 "backgroundCollection": false,
                 "monitoredQuiet": false,
-                "lanSync": false,
+                "lanSync": true,
                 "familyControls": false
             ]
         ]

@@ -68,7 +68,7 @@ def build_mobile_edition(edition, out_dir):
     manifest = {
         "schema": "webactogram.mobile.edition.v1",
         "edition": edition,
-        "features": ["graph", "local_store", "exports"],
+        "features": ["graph", "local_store", "exports", "lan_pairing_sync"],
         "exports": ["json", "csv", "svg", "png"],
     }
     if edition == "participant":

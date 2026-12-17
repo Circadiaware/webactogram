@@ -6,15 +6,19 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
     let store: ObservationStore
     let edition: String
+    let lanService: MobileLanService
 
     init(store: ObservationStore, edition: String) {
         self.store = store
         self.edition = edition
+        self.lanService = MobileLanService(store: store)
     }
+
+    func shutdown() { lanService.shutdown() }
 
     static let bridgeScript = """
     (function () {
-      var methods = ['getState','attestSoleUser','setConsent','openUsageAccessSettings','refreshSource','recordInAppTimestamp','getObservationsBetween','exportObservations','saveExport'];
+      var methods = ['getState','attestSoleUser','setConsent','openUsageAccessSettings','refreshSource','recordInAppTimestamp','getObservationsBetween','exportObservations','saveExport','enableLanShare','disableLanShare','createPairInvite','joinPairInvite','syncNow'];
       var pending = {};
       var seq = 1;
       window.__waNativeResolve = function (id, result) {
@@ -57,21 +61,48 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
         return "\"\""
     }
 
+    private func augmentedState() -> String {
+        let base = store.stateJson(edition: edition)
+        if let raw = base.data(using: .utf8), let parsed = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+            return jsonString(lanService.augmentState(parsed))
+        }
+        return base
+    }
+
     private func handle(method: String, args: [Any]) -> String {
         switch method {
         case "getState":
-            return store.stateJson(edition: edition)
+            return augmentedState()
         case "attestSoleUser":
-            do { try store.attestSoleUser(); return store.stateJson(edition: edition) }
+            do { try store.attestSoleUser(); return augmentedState() }
             catch { return error(error.localizedDescription) }
         case "setConsent":
             guard args.count >= 2, let sourceId = args[0] as? String, let action = args[1] as? String else { return error("invalid arguments") }
             do {
                 try store.setConsent(sourceId: sourceId, action: action)
-                return store.stateJson(edition: edition)
+                return augmentedState()
             } catch {
                 return error(error.localizedDescription)
             }
+        case "enableLanShare":
+            do {
+                let host = args.count >= 1 ? (args[0] as? String) : nil
+                let ttl = args.count >= 2 ? (args[1] as? String) : nil
+                return jsonString(try lanService.enableLanShare(host: host, ttlSeconds: ttl))
+            } catch { return error(error.localizedDescription) }
+        case "disableLanShare":
+            return jsonString(lanService.disableLanShare())
+        case "createPairInvite":
+            do { return jsonString(try lanService.createInvite()) }
+            catch { return error(error.localizedDescription) }
+        case "joinPairInvite":
+            guard args.count >= 2, let url = args[0] as? String, let code = args[1] as? String else { return error("invalid arguments") }
+            do { return jsonString(try lanService.joinInvite(inviterUrl: url, code: code)) }
+            catch { return error(error.localizedDescription) }
+        case "syncNow":
+            let pairId = (args.first as? String) ?? ""
+            do { return jsonString(try lanService.syncNow(pairId: pairId)) }
+            catch { return error(error.localizedDescription) }
         case "openUsageAccessSettings":
             return "{\"opened\":false}"
         case "refreshSource":

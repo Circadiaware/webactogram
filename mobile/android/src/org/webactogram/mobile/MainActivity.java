@@ -92,6 +92,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (bridge != null) {
+            bridge.shutdown();
+            bridge = null;
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.removeJavascriptInterface("WebActogramNative");

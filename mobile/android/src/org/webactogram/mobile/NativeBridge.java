@@ -7,6 +7,7 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -17,10 +18,18 @@ import java.nio.charset.StandardCharsets;
 public final class NativeBridge {
     private final Activity activity;
     private final AndroidStore store;
+    private final MobileLanService lanService;
 
     public NativeBridge(Activity activity, AndroidStore store) {
         this.activity = activity;
         this.store = store;
+        this.lanService = new MobileLanService(store);
+    }
+
+    public void shutdown() { lanService.shutdown(); }
+
+    private JSONObject augmentedState() throws Exception {
+        return lanService.augmentState(store.dataState(UsageAccessReader.hasUsageAccess(activity)));
     }
 
     private static String error(String message) {
@@ -34,7 +43,7 @@ public final class NativeBridge {
     @JavascriptInterface
     public String getState() {
         try {
-            return store.dataState(UsageAccessReader.hasUsageAccess(activity)).toString();
+            return augmentedState().toString();
         } catch (Exception exc) { return error("state unavailable"); }
     }
 
@@ -42,7 +51,7 @@ public final class NativeBridge {
     public String attestSoleUser() {
         try {
             store.attestSoleUser();
-            return store.dataState(UsageAccessReader.hasUsageAccess(activity)).toString();
+            return augmentedState().toString();
         } catch (Exception exc) { return error("attestation failed"); }
     }
 
@@ -50,13 +59,72 @@ public final class NativeBridge {
     public String setConsent(String sourceId, String action) {
         try {
             store.setConsent(sourceId, action);
-            return store.dataState(UsageAccessReader.hasUsageAccess(activity)).toString();
+            return augmentedState().toString();
         } catch (IllegalStateException exc) {
             return error("sole-user attestation required before enabling a source");
         } catch (IllegalArgumentException exc) {
             return error("unknown source or action");
         } catch (Exception exc) {
             return error("consent update failed");
+        }
+    }
+
+    @JavascriptInterface
+    public String enableLanShare(String host, String ttlSeconds) {
+        try {
+            return lanService.enableLanShare(host, ttlSeconds).toString();
+        } catch (IllegalStateException exc) {
+            return error(exc.getMessage() == null ? "sole-user attestation required" : exc.getMessage());
+        } catch (IllegalArgumentException exc) {
+            return error(exc.getMessage() == null ? "LAN sharing could not be enabled" : exc.getMessage());
+        } catch (Exception exc) {
+            return error("LAN sharing could not be enabled on a private interface");
+        }
+    }
+
+    @JavascriptInterface
+    public String disableLanShare() {
+        try {
+            return lanService.disableLanShare().toString();
+        } catch (Exception exc) {
+            return error("LAN sharing could not be stopped cleanly");
+        }
+    }
+
+    @JavascriptInterface
+    public String createPairInvite() {
+        try {
+            return lanService.createInvite().toString();
+        } catch (IllegalStateException exc) {
+            return error(exc.getMessage() == null ? "enable LAN sharing first" : exc.getMessage());
+        } catch (Exception exc) {
+            return error("local pairing invite could not be created");
+        }
+    }
+
+    @JavascriptInterface
+    public String joinPairInvite(String inviterUrl, String code) {
+        try {
+            return lanService.joinInvite(inviterUrl, code).toString();
+        } catch (IllegalStateException exc) {
+            return error(exc.getMessage() == null ? "sole-user attestation or LAN sharing required" : exc.getMessage());
+        } catch (IllegalArgumentException exc) {
+            return error(exc.getMessage() == null ? "pairing failed" : exc.getMessage());
+        } catch (Exception exc) {
+            return error("pairing failed or peer unreachable");
+        }
+    }
+
+    @JavascriptInterface
+    public String syncNow(String pairId) {
+        try {
+            return lanService.syncNow(pairId).toString();
+        } catch (IllegalStateException exc) {
+            return error(exc.getMessage() == null ? "sole-user attestation required before sync" : exc.getMessage());
+        } catch (IllegalArgumentException exc) {
+            return error(exc.getMessage() == null ? "unknown paired device" : exc.getMessage());
+        } catch (Exception exc) {
+            return error("sync request failed");
         }
     }
 

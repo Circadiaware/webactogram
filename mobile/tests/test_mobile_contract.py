@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 import subprocess
 import sys
 import zipfile
@@ -15,15 +16,18 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "mobile" / "tools"))
+from webactogram.digital import crypto as desktop_crypto
 from webactogram.digital.editions import FORBIDDEN_PARTICIPANT_PATTERN
+from webactogram.digital.qr import qr_svg as desktop_qr_svg
 from build_mobile_editions import build_mobile_edition
 from build_android import find_jdk, find_sdk, pick_build_tools, tool
 
 
-def test_android_manifest_is_offline_usage_access_only_and_no_internet():
+def test_android_manifest_has_usage_access_and_only_internet_for_explicit_lan():
     manifest = (ROOT / "mobile" / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert "android.permission.PACKAGE_USAGE_STATS" in manifest
-    assert "INTERNET" not in manifest and "ACCESS_NETWORK_STATE" not in manifest
+    assert manifest.count("android.permission.INTERNET") == 1
+    assert "ACCESS_NETWORK_STATE" not in manifest
     assert "android:allowBackup=\"false\"" in manifest
     assert "android:usesCleartextTraffic=\"false\"" in manifest
     assert "android:minSdkVersion=\"28\"" in manifest and "android:targetSdkVersion=\"35\"" in manifest
@@ -39,8 +43,11 @@ def test_android_java_sources_are_framework_only_and_never_read_content_or_event
     java_dir = ROOT / "mobile" / "android" / "src" / "org" / "webactogram" / "mobile"
     sources = {p.name: p.read_text(encoding="utf-8") for p in java_dir.glob("*.java")}
     all_java = "\n".join(sources.values())
-    for forbidden in ("okhttp", "HttpURLConnection", "java.net.", "android.util.Log", "Log.d(", "Log.i(", "Log.e("):
+    for forbidden in ("okhttp", "HttpURLConnection", "android.util.Log", "Log.d(", "Log.i(", "Log.e("):
         assert forbidden not in all_java, forbidden
+    for name, text in sources.items():
+        if name != "MobileLanService.java":
+            assert "java.net." not in text, name
     reader = sources["UsageAccessReader.java"]
     for forbidden_event_call in (".getPackageName()", ".getClassName()", ".getExtras()", ".getApplicationInfo()", "getTaskRoot"):
         if forbidden_event_call == ".getPackageName()":
@@ -59,13 +66,23 @@ def test_android_java_sources_are_framework_only_and_never_read_content_or_event
     schema = store.lower().split("create table observations", 1)[1].split("without rowid", 1)[0]
     for forbidden_col in ("title", "url", "package_name", "class_name", "extras"):
         assert forbidden_col not in schema
+    for token in ("CREATE TABLE IF NOT EXISTS pairs", "CREATE TABLE IF NOT EXISTS invites", "CREATE TABLE IF NOT EXISTS seen_requests", "CREATE TABLE IF NOT EXISTS live_runs", "localSyncPage", "importSyncPayload"):
+        assert token in store, token
     bridge = sources["NativeBridge.java"]
-    for method in ("getState", "attestSoleUser", "setConsent", "openUsageAccessSettings", "refreshSource", "recordInAppTimestamp", "getObservationsBetween", "exportObservations", "saveExport"):
+    for method in ("getState", "attestSoleUser", "setConsent", "openUsageAccessSettings", "refreshSource", "recordInAppTimestamp", "getObservationsBetween", "exportObservations", "saveExport", "enableLanShare", "disableLanShare", "createPairInvite", "joinPairInvite", "syncNow"):
         assert "@JavascriptInterface\n    public String " + method in bridge
+    crypto = sources["LanCrypto.java"]
+    for token in ("x25519", "chacha20Xor", "hkdfSha256", "hmacSha256", "parseClientHello", "parseServerHello", "sealFrame", "openFrame"):
+        assert token in crypto, token
+    lan = sources["MobileLanService.java"]
+    for token in ("wa-lan://", "PURPOSE_PAIR_CLAIM", "PURPOSE_SYNC_PUSH", "activeInviteHashes", "consumeInvite", "rememberRequest", "ttl_seconds", "Stop sharing", "plaintext LAN transport"):
+        assert token in lan, token
+    assert "http://" not in lan and "http://" not in sources["LanCrypto.java"]
     activity = sources["MainActivity.java"]
     assert "setAllowFileAccess(false)" in activity and "setAllowContentAccess(false)" in activity
     assert "MIXED_CONTENT_NEVER_ALLOW" in activity and "shouldOverrideUrlLoading" in activity
     assert "getAssets().open(\"web/\"" in activity
+    assert "bridge.shutdown()" in activity
 
 
 def test_shared_mobile_ui_has_offline_contract_and_no_inline_style_attributes():
@@ -73,8 +90,10 @@ def test_shared_mobile_ui_has_offline_contract_and_no_inline_style_attributes():
     js = (ROOT / "mobile" / "shared" / "web" / "app.js").read_text(encoding="utf-8")
     assert "connect-src 'none'" in html and "https://" not in html.replace("http://www.w3.org/2000/svg", "")
     assert "style=" not in html and 'style="' not in js
-    for token in ("renderGrid", "buildGraphSvg", "download-json", "download-csv", "download-svg", "download-png", "attestSoleUser", "setConsent", "recordInAppTimestamp", "openUsageAccessSettings", "refreshSource", "getObservationsBetween", "saveExport"):
+    for token in ("renderGrid", "buildGraphSvg", "download-json", "download-csv", "download-svg", "download-png", "attestSoleUser", "setConsent", "recordInAppTimestamp", "openUsageAccessSettings", "refreshSource", "getObservationsBetween", "saveExport", "enableLanShare", "disableLanShare", "createPairInvite", "joinPairInvite", "syncNow"):
         assert token in js, token
+    for token in ("btn-pairing", "pairing-dialog", "lan-enable", "lan-disable", "pair-create", "pair-join", "data-sync-now", "wa-lan://", "lan-countdown", "Stop sharing", "Local QR + URL + code", "camera scanner"):
+        assert token in js or token in html, token
     assert "window.WebActogramNative" in js
     assert "Optional research/screening layers are later milestones." in js
 
@@ -93,14 +112,15 @@ def test_personal_and_participant_mobile_assets_are_separately_generated_and_par
     assert (personal / "app.js").read_bytes() != (participant / "app.js").read_bytes()
     assert (personal / "index.html").read_bytes() != (participant / "index.html").read_bytes()
     assert (personal / "r1a.css").read_bytes() != (participant / "r1a.css").read_bytes()
-    assert json.loads((participant / "edition.json").read_text(encoding="utf-8"))["edition"] == "participant"
-    for token in ("renderGrid", "download-json", "download-svg", "refreshSource", "recordInAppTimestamp", "attestSoleUser"):
+    manifest = json.loads((participant / "edition.json").read_text(encoding="utf-8"))
+    assert manifest["edition"] == "participant" and "lan_pairing_sync" in manifest["features"]
+    for token in ("renderGrid", "download-json", "download-svg", "refreshSource", "recordInAppTimestamp", "attestSoleUser", "enableLanShare", "pair-create", "pair-join", "data-sync-now"):
         assert token in p_blob
 
 
 def test_ios_source_project_adds_statements_are_negative_only_and_static_contract_matches(tmp_path):
     ios = ROOT / "mobile" / "ios" / "WebActogram"
-    for name in ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift", "Info.plist", "InfoParticipant.plist"):
+    for name in ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift", "LanCrypto.swift", "MobileLanService.swift", "Info.plist", "InfoParticipant.plist"):
         assert (ios / name).is_file(), name
     project_yml = (ROOT / "mobile" / "ios" / "project.yml").read_text(encoding="utf-8")
     assert "WebActogramPersonal:" in project_yml and "WebActogramParticipant:" in project_yml
@@ -108,9 +128,18 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     assert "PersonalWeb" in project_yml and "ParticipantWeb" in project_yml
     assert project_yml.count("verify_ios_edition.py") == 2
     assert "preBuildScripts:" in project_yml
-    swift = "\n".join((ios / name).read_text(encoding="utf-8") for name in ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift"))
-    for method in ("getState", "attestSoleUser", "setConsent", "openUsageAccessSettings", "refreshSource", "recordInAppTimestamp", "getObservationsBetween", "exportObservations", "saveExport"):
+    swift_names = ("AppDelegate.swift", "ViewController.swift", "NativeBridge.swift", "ObservationStore.swift", "LanCrypto.swift", "MobileLanService.swift")
+    swift = "\n".join((ios / name).read_text(encoding="utf-8") for name in swift_names)
+    for method in ("getState", "attestSoleUser", "setConsent", "openUsageAccessSettings", "refreshSource", "recordInAppTimestamp", "getObservationsBetween", "exportObservations", "saveExport", "enableLanShare", "disableLanShare", "createPairInvite", "joinPairInvite", "syncNow"):
         assert '"' + method + '"' in swift, method
+    lan_crypto_swift = (ios / "LanCrypto.swift").read_text(encoding="utf-8")
+    for token in ("import CryptoKit", "Curve25519.KeyAgreement", "chacha20Xor", "hkdfSha256", "hmacSha256", "parseClientHello", "parseServerHello", "sealFrame", "openFrame", "wa-lan-v1"):
+        assert token in lan_crypto_swift, token
+    lan_service_swift = (ios / "MobileLanService.swift").read_text(encoding="utf-8")
+    for token in ("wa-lan://", "purposePairClaim", "purposeSyncPush", "NWListener", "NWConnection", "ttl_seconds", "remaining_seconds", "plaintext LAN transport", "importSyncPayload", "localSyncPage", "Stop sharing"):
+        assert token in lan_service_swift, token
+    for swift_lan_text in (lan_crypto_swift, lan_service_swift):
+        assert "http://" not in swift_lan_text.replace("http://www.w3.org/2000/svg", "")
     assert "WKWebView" in swift and "WKScriptMessageHandler" in swift and "WebActogramNative" in swift
     assert "loadFileURL" in swift and ".cancel" in swift
     assert "import HealthKit" not in swift and "import FamilyControls" not in swift and "import DeviceActivity" not in swift
@@ -118,6 +147,7 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     plist = (ios / "Info.plist").read_text(encoding="utf-8")
     participant_plist = (ios / "InfoParticipant.plist").read_text(encoding="utf-8")
     assert "UIFileSharingEnabled" in plist and "LSSupportsOpeningDocumentsInPlace" in plist and "WebActogramEdition" in plist
+    assert "NSLocalNetworkUsageDescription" in plist and "NSLocalNetworkUsageDescription" in participant_plist
     assert "<string>personal</string>" in plist and "<string>PersonalWeb</string>" in plist
     assert "<string>participant</string>" in participant_plist and "<string>ParticipantWeb</string>" in participant_plist
     assert "import HealthKit" not in plist and "NSHealth" not in plist and "com.apple.developer.family-controls" not in plist
@@ -125,7 +155,7 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
     assert "ios:in_app:foreground" in store and "foreground-only" in store.lower() and "device-wide" in store.lower()
     # Corrupt/unreadable store must be quarantined and writes fail closed; save errors must surface, not be swallowed.
     assert "actogram.unreadable-" in store and "moveItem(at: fileURL, to: quarantine)" in store
-    assert "storageError" in store and "write_blocked" in store and "private func save() throws" in store
+    assert "storageError" in store and "write_blocked" in store and "func save() throws" in store
     assert "try? raw.write" not in store and "if let raw = try? encoder.encode" not in store
     assert store.count("do { try save() } catch { data = previous; throw error }") >= 2
     # Build-phase script enforces asset/plist edition match and participant token exclusion.
@@ -148,16 +178,48 @@ def test_ios_source_project_adds_statements_are_negative_only_and_static_contrac
         verify("participant", tampered, ios / "InfoParticipant.plist")
     readme = (ROOT / "mobile" / "README.md").read_text(encoding="utf-8")
     assert "uncompiled and unverified" in readme.lower() and "no xcode/swift toolchain" in readme.lower()
-    assert "not implemented" in readme.lower() and "wa-lan://" in readme
+    assert "wa-lan://" in readme and "encrypted" in readme.lower() and "camera scanner" in readme.lower()
 
 
-def test_android_pure_contract_jvm_tests_run_with_installed_jdk():
+def test_android_pure_jvm_contracts_and_python_java_lan_interop():
     jdk = find_jdk()
     assert (jdk / "bin").is_dir()
     result = subprocess.run([sys.executable, str(ROOT / "mobile" / "tools" / "run_android_tests.py")], cwd=str(ROOT), capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "CHECKS 17" in result.stdout
-    assert result.stdout.count("PASS ") == 17
+    assert "CHECKS 17" in result.stdout and "CHECKS 25" in result.stdout
+    assert result.stdout.count("PASS ") == 42
+    java_vectors = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("VECTOR "):
+            key, value = line[7:].split("=", 1)
+            java_vectors[key] = value
+    alice_priv = bytes.fromhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    bob_priv = bytes.fromhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
+    alice_pub = desktop_crypto.x25519_public(alice_priv)
+    bob_pub = desktop_crypto.x25519_public(bob_priv)
+    auth = desktop_crypto.pair_auth_key("ABCD2345EFGH6789")
+    client_nonce = bytes.fromhex("00112233445566778899aabbccddeeff")
+    server_nonce = bytes.fromhex("ffeeddccbbaa99887766554433221100")
+    client_hello = desktop_crypto.client_hello(1, "", alice_pub, client_nonce, auth)
+    server_hello = desktop_crypto.server_hello(1, "", alice_pub, client_nonce, bob_pub, server_nonce, auth)
+    transcript = desktop_crypto.handshake_transcript(1, "", alice_pub, client_nonce, bob_pub, server_nonce)
+    enc_key, mac_key = desktop_crypto.derive_session_keys(desktop_crypto.x25519_shared(alice_priv, bob_pub), transcript)
+    frame_nonce = bytes.fromhex("a1a2a3a4a5a6a7a8a9aaabac")
+    payload = b"synthetic wa-lan frame payload"
+    ciphertext = desktop_crypto.chacha20_xor(enc_key, frame_nonce, payload, counter=0)
+    frame = struct.pack(">I", len(ciphertext)) + frame_nonce + desktop_crypto.hmac_sha256(mac_key, b"req" + frame_nonce + ciphertext) + ciphertext
+    qr = desktop_qr_svg("wa-lan://192.168.1.20:5000/ABCD2345EFGH6789")
+    expected = {
+        "code": "ABCD2345EFGH6789",
+        "client_hello": client_hello.hex(),
+        "server_hello": server_hello.hex(),
+        "enc_key": enc_key.hex(),
+        "mac_key": mac_key.hex(),
+        "frame": frame.hex(),
+        "qr_sha256": hashlib.sha256(qr.encode("utf-8")).hexdigest(),
+    }
+    for key, value in expected.items():
+        assert java_vectors.get(key) == value, key
 
 
 def test_built_apks_signature_manifest_assets_privacy_and_participant_omission():
@@ -173,7 +235,7 @@ def test_built_apks_signature_manifest_assets_privacy_and_participant_omission()
         assert verify.returncode == 0 and "Verifies" in verify.stdout
         badging = subprocess.run([str(tool(bt, "aapt2")), "dump", "badging", str(apk)], capture_output=True, text=True, timeout=60, check=False)
         assert badging.returncode == 0
-        assert "INTERNET" not in badging.stdout and "PACKAGE_USAGE_STATS" in badging.stdout
+        assert "android.permission.INTERNET" in badging.stdout and "ACCESS_NETWORK_STATE" not in badging.stdout and "PACKAGE_USAGE_STATS" in badging.stdout
         assert "minSdkVersion:'28'" in badging.stdout and "targetSdkVersion:'35'" in badging.stdout
         assert "org.webactogram.digital." + edition in badging.stdout
         data = apk.read_bytes()
