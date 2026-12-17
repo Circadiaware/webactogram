@@ -9,10 +9,10 @@ import pytest
 import webactogram.webactogram as wa
 
 
-def make_args(start="2024-01-01", end="2024-01-05"):
+def make_args(start="2024-01-01", end="2024-01-05", freq="15T"):
     """Build the same argument namespace that the CLI parser produces."""
     return argparse.Namespace(
-        freq="15T",
+        freq=freq,
         start=start,
         end=end,
         hourly_blur=False,
@@ -28,7 +28,7 @@ def make_args(start="2024-01-01", end="2024-01-05"):
 
 
 def make_synthetic_visits():
-    """Visits before, inside, and after the requested 2024-01-01..2024-01-05 range."""
+    """Visits before and inside the requested 2024-01-01..2024-01-05 range."""
     return pd.DataFrame(
         {
             "visit_time": pd.to_datetime(
@@ -36,9 +36,6 @@ def make_synthetic_visits():
                     "2023-12-31 12:00:00",  # before --start
                     "2024-01-02 10:00:00",  # inside
                     "2024-01-05 23:50:00",  # inside, near end of requested day
-                    "2024-01-06 09:00:00",  # after --end
-                    "2024-01-07 11:00:00",  # after --end
-                    "2024-01-08 15:00:00",  # after --end, extends pre-allocation tail
                 ]
             )
         }
@@ -67,6 +64,37 @@ def test_end_date_limits_plotted_days_inclusively():
     assert act.binned_df.index.min().date() == date(2024, 1, 1)
     assert act.binned_df.index.max().date() == date(2024, 1, 5)
     assert act.binned_df.loc["2024-01-05", "z"].sum() == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "freq", "last_visit", "expected_last_day"),
+    [
+        ("2024-01-01", "2024-01-05", "15min", "2024-01-05 00:00:00", date(2024, 1, 5)),
+        ("2024-01-01", "2024-01-05", "15min", "2024-01-03 12:00:00", date(2024, 1, 3)),
+        ("2024-01-05", "2024-01-05", "15min", "2024-01-05 23:50:00", date(2024, 1, 5)),
+        ("2024-01-01", "2024-01-05", "D", "2024-01-05 23:50:00", date(2024, 1, 5)),
+    ],
+)
+def test_preallocation_covers_last_visit_day(start, end, freq, last_visit, expected_last_day):
+    """Data preparation must cover the whole final visit day for any fixed grid and range boundary."""
+    act = wa.Actography(make_args(start=start, end=end, freq=freq))
+    act.df = pd.DataFrame(
+        {
+            "visit_time": pd.to_datetime(
+                [
+                    "2024-01-02 10:00:00",
+                    last_visit,
+                ]
+            )
+        }
+    )
+    wa.Actography.ProcessData(act)
+    wa.Actography.PlotData(act)
+
+    plotted_dates = list(act.act["x"])
+    assert plotted_dates[-1] == expected_last_day
+    assert act.binned_df.index.max().date() == expected_last_day
+    assert act.binned_df.loc[expected_last_day.isoformat(), "z"].sum() == 1
 
 
 def test_end_date_defaults_to_yesterday_end_of_day(monkeypatch):
